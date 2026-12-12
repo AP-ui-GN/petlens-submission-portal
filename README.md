@@ -3,7 +3,7 @@
 A two-step research data form.
 
 1. Researcher information: name, email, organization, field of research, and optional details.
-2. Upload dataset: videos (MP4, MOV, AVI, or ZIP) and optional supporting documents.
+2. Upload dataset: one drop area for videos (MP4, MOV, AVI) and supporting documents. A ZIP is opened, and each file inside is sorted into videos or documents.
 
 Submit sends the record to Google only when server OAuth for petlens.app@gmail.com is configured. Files go to a Drive folder named with the submission ID. One row is appended to the `SUBMISSIONS` tab of `Data - PETLENS FORM`. Existing tabs are not overwritten. If credentials are missing, submit stops and does not show a confirmation.
 

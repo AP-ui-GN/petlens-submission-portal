@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { notesSchema } from "@/lib/notes";
+import { mimeTypeFor, sortUploadBytes } from "@/lib/research-files";
 import { connectionCheck, readGoogleConfig, type SubmitResponse } from "@/server/google/config";
 import { SubmissionNotSaved, submitResearchData } from "@/server/google/submit";
 
@@ -50,10 +51,12 @@ export async function POST(request: Request) {
     return NextResponse.json(failure(message), { status: 400 });
   }
 
-  const videos = await readUploads(form.getAll("videos"));
-  const documents = await readUploads(form.getAll("documents"));
+  const uploaded = [...(await readUploads(form.getAll("videos"))), ...(await readUploads(form.getAll("documents")))];
+  const sorted = await sortUploadBytes(uploaded.map(({ name, bytes }) => ({ name, bytes })));
+  const videos = sorted.videos.filter((file) => !file.error).map(toUpload);
+  const documents = sorted.documents.filter((file) => !file.error).map(toUpload);
   if (videos.length === 0) {
-    return NextResponse.json(failure("Add at least one video or ZIP. Nothing was saved."), { status: 400 });
+    return NextResponse.json(failure("Add at least one video. Nothing was saved."), { status: 400 });
   }
 
   try {
@@ -78,6 +81,10 @@ export async function POST(request: Request) {
 
 function failure(message: string): SubmitResponse {
   return { ok: false, saved: false, connected: true, message };
+}
+
+function toUpload(file: { name: string; bytes: Uint8Array }) {
+  return { name: file.name, type: mimeTypeFor(file.name), bytes: file.bytes };
 }
 
 async function readUploads(entries: FormDataEntryValue[]) {
