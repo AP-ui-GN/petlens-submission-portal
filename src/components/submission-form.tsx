@@ -155,13 +155,18 @@ export function SubmissionForm() {
             />
             <div className="space-y-1.5">
               <Label htmlFor="researchDetails">Research details</Label>
+              <p id="researchDetails-help" className="text-sm leading-6 text-muted">
+                Describe the study these files belong to. Include the question you are investigating, the animals or population (species, breed, age group, and number of subjects), how you recorded the videos (camera view, setting, and the movement or behavior), and which subject, session, or trial each file belongs to.
+              </p>
               <textarea
                 id="researchDetails"
                 value={researcher.researchDetails}
+                aria-describedby="researchDetails-help"
+                placeholder="Example: Side-view trot trials for 12 adult Labradors, recorded indoors, comparing stance time before and after surgery. Filenames are subject ID, then session."
                 onChange={(event) => setResearcher((current) => ({ ...current, researchDetails: event.target.value }))}
-                className="min-h-28 w-full border border-line px-3 py-2 text-sm"
+                className="min-h-28 w-full border border-line px-3 py-2 text-sm placeholder:text-muted"
               />
-              <p className="text-xs text-muted">Optional</p>
+              <p className="text-xs text-muted">Optional. Leave blank when the field of research already covers this.</p>
             </div>
             <Button type="button" onClick={continueToUpload}>
               Continue
