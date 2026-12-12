@@ -6,7 +6,7 @@ import type { FileOutcome } from "@/lib/upload-session";
 import type { GoogleConfig } from "@/server/google/config";
 import type { ResearchRecord } from "@/server/google/submit";
 import {
-  createDriveFolder,
+  createSubmissionFolder,
   createSubmissionId,
   deleteDriveFile,
   findSubmissionFolder,
@@ -26,7 +26,7 @@ export async function openSubmission(input: { config: GoogleConfig; fetchImpl?: 
   const fetchImpl = input.fetchImpl ?? fetch;
   const token = await requestAccessToken(input.config, fetchImpl);
   const submissionId = createSubmissionId();
-  const folderId = await createDriveFolder(token, submissionId, fetchImpl);
+  const folderId = await createSubmissionFolder(token, submissionId, fetchImpl);
   return { submissionId, folderId };
 }
 
@@ -60,7 +60,7 @@ export async function uploadOneFile(input: {
       return { submissionId, files: [{ name: uploaded.name, ok: false, message: "This file would make the submission larger than the upload limit." }] };
     }
     if ((await fileStartsWithZipMagic(uploaded.path)) || fileExtension(uploaded.name) === ".zip") {
-      return { submissionId, files: await storeArchive(token, folderId, uploaded.path, uploaded.name, input.limits, fetchImpl) };
+      return { submissionId, files: await storeArchive(token, folderId, uploaded.path, uploaded.name, input.limits, used, fetchImpl) };
     }
     const classified = classifyDatasetFile(uploaded.name, size);
     if (classified.kind === "rejected") {
@@ -81,23 +81,37 @@ async function storeArchive(
   zipPath: string,
   archiveName: string,
   limits: UploadLimits,
+  usedBytes: number,
   fetchImpl: typeof fetch,
 ): Promise<FileOutcome[]> {
   if (!(await fileStartsWithZipMagic(zipPath))) {
     return [{ name: archiveName, ok: false, message: "This file is not a valid ZIP archive." }];
   }
-  const extracted = await extractArchive(zipPath, path.dirname(zipPath), limits);
+  const remaining = limits.maxSubmissionBytes - usedBytes;
+  if (remaining <= 0) {
+    return [{ name: archiveName, ok: false, message: "This file would make the submission larger than the upload limit." }];
+  }
+  const extracted = await extractArchive(
+    zipPath,
+    path.dirname(zipPath),
+    limits,
+    0,
+    { entries: 0, bytes: 0 },
+    Math.min(limits.maxArchiveExpandedBytes, remaining),
+  );
   if (extracted.length === 1 && extracted[0]?.message && !extracted[0].path) {
     const only = extracted[0];
     if (
       only.message === "The archive has too many files." ||
       only.message === "The archive expands beyond the submission limit." ||
+      only.message === "This file would make the submission larger than the upload limit." ||
       only.message === "The archive is damaged."
     ) {
       return [{ name: archiveName, ok: false, message: only.message }];
     }
   }
   const outcomes: FileOutcome[] = [];
+  let acceptedBytes = 0;
   for (const entry of extracted) {
     if (!entry.path || entry.message) {
       outcomes.push({ name: entry.name, ok: false, message: entry.message ?? "The file was not uploaded." });
@@ -105,7 +119,12 @@ async function storeArchive(
     }
     try {
       const bytes = (await stat(entry.path)).size;
+      if (usedBytes + acceptedBytes + bytes > limits.maxSubmissionBytes) {
+        outcomes.push({ name: entry.name, ok: false, message: "This file would make the submission larger than the upload limit." });
+        continue;
+      }
       const fileId = await storeDriveFile(token, folderId, entry.name, entry.path, mimeTypeFor(entry.name), fetchImpl);
+      acceptedBytes += bytes;
       outcomes.push({ name: entry.name, ok: true, fileId, kind: entry.kind, size: bytes });
     } catch (error) {
       outcomes.push({ name: entry.name, ok: false, message: fileError(error, entry.name) });

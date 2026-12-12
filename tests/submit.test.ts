@@ -50,8 +50,13 @@ describe("google submit path", () => {
         assert.equal(body?.includes("password"), false);
         return json({ access_token: "token" });
       }
+      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
+      if (url.includes("Incoming%20Videos")) return json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
       if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) return json({ files: [] });
-      if (url === "https://www.googleapis.com/drive/v3/files") return json({ id: "folder1" });
+      if (url === "https://www.googleapis.com/drive/v3/files") {
+        assert.match(body ?? "", /"parents":\["incoming-1"\]/);
+        return json({ id: "folder1" });
+      }
       if (url.includes("uploadType=resumable")) {
         return new Response("{}", { status: 200, headers: { location: "https://upload.example/session" } });
       }
@@ -109,6 +114,8 @@ describe("google submit path", () => {
     const fetchImpl: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes("oauth2.googleapis.com/token")) return json({ access_token: "token" });
+      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
+      if (url.includes("Incoming%20Videos")) return json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
       if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) return json({ files: [] });
       if (url === "https://www.googleapis.com/drive/v3/files") return json({ id: "folder1" });
       if (url.includes("uploadType=resumable")) {

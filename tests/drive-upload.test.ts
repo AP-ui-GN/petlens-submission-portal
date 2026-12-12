@@ -3,7 +3,47 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { storeDriveFile } from "../src/server/google/submit";
+import { createSubmissionFolder, storeDriveFile } from "../src/server/google/submit";
+
+describe("drive folder placement", () => {
+  it("creates a submission folder inside 01 - Incoming Videos and does not create a new dataset root", async () => {
+    const posts: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const body = typeof init?.body === "string" ? init.body : "";
+      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
+      if (url.includes("Incoming%20Videos")) return json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
+      if (url.includes("/drive/v3/files?")) return json({ files: [] });
+      if (url === "https://www.googleapis.com/drive/v3/files" && init?.method === "POST") {
+        posts.push(body);
+        return json({ id: "submission-folder" });
+      }
+      throw new Error(`Unexpected ${init?.method ?? "GET"} ${url}`);
+    };
+    const folderId = await createSubmissionFolder("token", "SUB-AABBCCDDEEFF", fetchImpl);
+    assert.equal(folderId, "submission-folder");
+    assert.equal(posts.length, 1);
+    assert.match(posts[0] ?? "", /"name":"SUB-AABBCCDDEEFF"/);
+    assert.match(posts[0] ?? "", /"parents":\["incoming-1"\]/);
+    assert.equal((posts[0] ?? "").includes("Petlens Dataset"), false);
+  });
+
+  it("returns an error and creates nothing when 01 - Incoming Videos is missing", async () => {
+    let posts = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
+      if (init?.method === "POST") posts += 1;
+      if (url.includes("/drive/v3/files?")) return json({ files: [] });
+      throw new Error(`Unexpected ${url}`);
+    };
+    await assert.rejects(
+      () => createSubmissionFolder("token", "SUB-AABBCCDDEEFF", fetchImpl),
+      /01 - Incoming Videos could not be found/,
+    );
+    assert.equal(posts, 0);
+  });
+});
 
 describe("drive upload", () => {
   it("streams a file from disk and does not upload again when Drive already has that name", async () => {

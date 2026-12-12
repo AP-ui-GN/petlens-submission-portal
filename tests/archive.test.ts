@@ -103,6 +103,80 @@ describe("zip inspection", () => {
     }
   });
 
+  it("stops when the archive has more entries than the limit and leaves no payload", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-entries-"));
+    try {
+      const archive = zipSync({
+        "one.mp4": new Uint8Array([1]),
+        "two.mp4": new Uint8Array([2]),
+        "three.mp4": new Uint8Array([3]),
+        "four.mp4": new Uint8Array([4]),
+        "five.mp4": new Uint8Array([5]),
+      });
+      const zipPath = path.join(dir, "many.zip");
+      const dest = path.join(dir, "extract");
+      await writeFile(zipPath, archive);
+      await (await import("node:fs/promises")).mkdir(dest);
+      const results = await extractArchive(zipPath, dest, { ...limits, maxArchiveEntries: 2 });
+      assert.equal(results.length, 1);
+      assert.equal(results[0]?.message, "The archive has too many files.");
+      assert.equal(await directoryHasPayload(dest), false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("counts extracted bytes against the remaining submission allowance, including nested archives", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-bytes-"));
+    try {
+      const tooBig = zipSync({ "clip.mp4": new Uint8Array(150) }, { level: 0 });
+      const tooBigPath = path.join(dir, "big.zip");
+      const tooBigDest = path.join(dir, "big");
+      await writeFile(tooBigPath, tooBig);
+      await (await import("node:fs/promises")).mkdir(tooBigDest);
+      const bigResult = await extractArchive(tooBigPath, tooBigDest, limits, 0, { entries: 0, bytes: 0 }, 100);
+      assert.equal(bigResult[0]?.message, "This file would make the submission larger than the upload limit.");
+      assert.equal(await directoryHasPayload(tooBigDest), false);
+
+      const inner = zipSync({ "nested.mp4": new Uint8Array(500) }, { level: 9 });
+      const outer = zipSync({ "walk.mp4": new Uint8Array(40), "inner.zip": inner }, { level: 0 });
+      const outerPath = path.join(dir, "outer.zip");
+      const outerDest = path.join(dir, "outer");
+      await writeFile(outerPath, outer);
+      await (await import("node:fs/promises")).mkdir(outerDest);
+      const nestedResult = await extractArchive(outerPath, outerDest, { ...limits, maxArchiveEntries: 4 }, 0, { entries: 0, bytes: 40 }, 250);
+      const kept = nestedResult.find((entry) => entry.path);
+      const rejected = nestedResult.find((entry) => entry.message);
+      assert.equal(kept?.name, "walk.mp4");
+      assert.equal((await readFile(kept?.path ?? "")).length, 40);
+      assert.equal(rejected?.name, "nested.mp4");
+      assert.equal(rejected?.message, "This file would make the submission larger than the upload limit.");
+      const names = await readdir(outerDest);
+      assert.equal(names.length, 1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("makes nested archives share the remaining entry budget", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-nested-entries-"));
+    try {
+      const inner = zipSync({ "a.mp4": new Uint8Array([1]), "b.mp4": new Uint8Array([2]) });
+      const outer = zipSync({ "walk.mp4": new Uint8Array([3]), "inner.zip": inner });
+      const zipPath = path.join(dir, "outer.zip");
+      const dest = path.join(dir, "extract");
+      await writeFile(zipPath, outer);
+      await (await import("node:fs/promises")).mkdir(dest);
+      const results = await extractArchive(zipPath, dest, { ...limits, maxArchiveEntries: 2 });
+      assert.equal(results.some((entry) => entry.name === "walk.mp4" && entry.path), true);
+      assert.equal(results.some((entry) => entry.name === "inner.zip" && entry.message === "The archive has too many files."), true);
+      assert.equal(results.some((entry) => entry.name === "a.mp4" || entry.name === "b.mp4"), false);
+      assert.equal((await readdir(dest)).length, 1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("names path, symlink, and encryption problems directly", () => {
     assert.equal(archiveEntryProblem("../secret.mp4"), "Archive entry tries to leave the submission directory.");
     assert.equal(archiveEntryProblem("/etc/passwd.mp4"), "Archive entry has an absolute path.");

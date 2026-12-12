@@ -43,8 +43,9 @@ export async function extractArchive(
   limits: UploadLimits,
   depth = 0,
   budget: Budget = { entries: 0, bytes: 0 },
+  byteCeiling = limits.maxArchiveExpandedBytes,
+  displayName = path.basename(zipPath),
 ): Promise<ExtractedDatasetFile[]> {
-  const displayName = path.basename(zipPath);
   let zip: ZipFile;
   try {
     zip = await yauzl.openPromise(zipPath, {
@@ -59,19 +60,16 @@ export async function extractArchive(
   }
 
   try {
-    const entries = await readEntries(zip);
-    const files = entries.filter((entry) => !decodeEntryName(entry).endsWith("/"));
-    if (budget.entries + files.length > limits.maxArchiveEntries) {
+    const allowed = limits.maxArchiveEntries - budget.entries;
+    const read = await readFileEntries(zip, allowed);
+    if (read.exceeded) {
       return [{ name: displayName, message: "The archive has too many files." }];
     }
-    const declared = files.reduce((sum, entry) => sum + entry.uncompressedSize, 0);
-    if (budget.bytes + declared > limits.maxArchiveExpandedBytes) {
-      return [{ name: displayName, message: "The archive expands beyond the submission limit." }];
-    }
-    budget.entries += files.length;
+    const entries = read.entries;
+    budget.entries += entries.length;
 
     const results: ExtractedDatasetFile[] = [];
-    for (const entry of files) {
+    for (const entry of entries) {
       const name = decodeEntryName(entry).replaceAll("\\", "/");
       const problem =
         archiveEntryProblem(name) ??
@@ -89,38 +87,50 @@ export async function extractArchive(
         results.push({ name, message: "This file is larger than the upload limit." });
         continue;
       }
+      if (budget.bytes + entry.uncompressedSize > byteCeiling) {
+        results.push({ name, message: byteLimitMessage(byteCeiling, limits) });
+        continue;
+      }
       const destination = path.join(destDir, `entry-${randomBytes(8).toString("hex")}`);
       assertInsideDirectory(destDir, destination);
       try {
         await streamEntry(zip, entry, destination, limits.maxFileBytes);
         const info = await stat(destination);
-        budget.bytes += info.size;
-        if (budget.bytes > limits.maxArchiveExpandedBytes) {
+        if (budget.bytes + info.size > byteCeiling) {
           await rm(destination, { force: true });
-          results.push({ name, message: "The archive expands beyond the submission limit." });
+          results.push({ name, message: byteLimitMessage(byteCeiling, limits) });
           continue;
         }
+        budget.bytes += info.size;
         const magic = await readLeadingBytes(destination);
         if (hasZipMagic(magic) || fileExtension(name) === ".zip") {
           if (!hasZipMagic(magic)) {
+            budget.bytes -= info.size;
             await rm(destination, { force: true });
             results.push({ name, message: "This file is not a valid ZIP archive." });
             continue;
           }
           if (depth + 1 >= limits.maxArchiveDepth) {
+            budget.bytes -= info.size;
             await rm(destination, { force: true });
             results.push({ name, message: "The archive is nested too deeply." });
             continue;
           }
           budget.bytes -= info.size;
-          const nested = await extractArchive(destination, destDir, limits, depth + 1, budget);
+          const nested = await extractArchive(destination, destDir, limits, depth + 1, budget, byteCeiling, name);
           await rm(destination, { force: true });
           const prefix = name.slice(0, name.lastIndexOf("/") + 1);
-          results.push(...nested.map((item) => ({ ...item, name: `${prefix}${item.name}` })));
+          results.push(
+            ...nested.map((item) => ({
+              ...item,
+              name: item.name === name ? item.name : `${prefix}${item.name}`,
+            })),
+          );
           continue;
         }
         const classified = classifyDatasetFile(name, info.size);
         if (classified.kind === "rejected") {
+          budget.bytes -= info.size;
           await rm(destination, { force: true });
           results.push({ name, message: classified.reason });
           continue;
@@ -137,21 +147,48 @@ export async function extractArchive(
   }
 }
 
+function byteLimitMessage(byteCeiling: number, limits: UploadLimits) {
+  if (byteCeiling < limits.maxArchiveExpandedBytes) {
+    return "This file would make the submission larger than the upload limit.";
+  }
+  return "The archive expands beyond the submission limit.";
+}
+
 function decodeEntryName(entry: Entry) {
   if (typeof entry.fileName === "string") return entry.fileName;
   const isUtf8 = (entry.generalPurposeBitFlag & 0x800) !== 0;
   return new TextDecoder(isUtf8 ? "utf-8" : "latin1").decode(entry.fileName as unknown as Uint8Array);
 }
 
-function readEntries(zip: ZipFile) {
-  return new Promise<Entry[]>((resolve, reject) => {
+function readFileEntries(zip: ZipFile, allowed: number) {
+  return new Promise<{ entries: Entry[]; exceeded: boolean }>((resolve, reject) => {
     const entries: Entry[] = [];
-    zip.on("entry", (entry: Entry) => {
+    let settled = false;
+    const finish = (result: { entries: Entry[]; exceeded: boolean }) => {
+      if (settled) return;
+      settled = true;
+      zip.removeListener("entry", onEntry);
+      resolve(result);
+    };
+    const onEntry = (entry: Entry) => {
+      if (decodeEntryName(entry).endsWith("/")) {
+        zip.readEntry();
+        return;
+      }
+      if (entries.length >= allowed) {
+        finish({ entries, exceeded: true });
+        return;
+      }
       entries.push(entry);
       zip.readEntry();
+    };
+    zip.on("entry", onEntry);
+    zip.on("end", () => finish({ entries, exceeded: false }));
+    zip.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
     });
-    zip.on("end", () => resolve(entries));
-    zip.on("error", reject);
     zip.readEntry();
   });
 }

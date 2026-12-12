@@ -80,7 +80,7 @@ export async function submitResearchData(input: {
   const fetchImpl = input.fetchImpl ?? fetch;
   const token = await requestAccessToken(input.config, fetchImpl);
   const submissionId = input.submissionId ?? createSubmissionId();
-  const folderId = await createDriveFolder(token, submissionId, fetchImpl);
+  const folderId = await createSubmissionFolder(token, submissionId, fetchImpl);
   const fileIds: string[] = [];
   for (const file of [...input.videos, ...input.documents]) {
     fileIds.push(await storeDriveFile(token, folderId, file.name, file.path, file.type, fetchImpl));
@@ -122,6 +122,37 @@ export async function requestAccessToken(config: GoogleConfig, fetchImpl: typeof
   return payload.access_token;
 }
 
+export const DATASET_FOLDER_NAME = "Petlens Dataset";
+export const INCOMING_VIDEOS_FOLDER_NAME = "01 - Incoming Videos";
+
+export async function findIncomingVideosFolder(token: string, fetchImpl: typeof fetch) {
+  const datasets = await queryDrive(
+    token,
+    `name='${escapeDriveQuery(DATASET_FOLDER_NAME)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+    fetchImpl,
+  );
+  const dataset = datasets[0];
+  if (!dataset) {
+    throw new SubmissionNotSaved("The Drive folder Petlens Dataset could not be found. Nothing was saved.");
+  }
+  const incoming = await queryDrive(
+    token,
+    `name='${escapeDriveQuery(INCOMING_VIDEOS_FOLDER_NAME)}' and '${dataset.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+    fetchImpl,
+  );
+  if (!incoming[0]) {
+    throw new SubmissionNotSaved("The Drive folder 01 - Incoming Videos could not be found in Petlens Dataset. Nothing was saved.");
+  }
+  return incoming[0].id;
+}
+
+export async function createSubmissionFolder(token: string, submissionId: string, fetchImpl: typeof fetch) {
+  const parentId = await findIncomingVideosFolder(token, fetchImpl);
+  const existing = await findChildFolder(token, parentId, submissionId, fetchImpl);
+  if (existing) return existing;
+  return createDriveFolder(token, submissionId, fetchImpl, parentId);
+}
+
 export async function createDriveFolder(token: string, name: string, fetchImpl: typeof fetch, parentId?: string) {
   const response = await fetchImpl("https://www.googleapis.com/drive/v3/files", {
     method: "POST",
@@ -140,8 +171,8 @@ export async function createDriveFolder(token: string, name: string, fetchImpl: 
 }
 
 export async function findSubmissionFolder(token: string, submissionId: string, fetchImpl: typeof fetch) {
-  const files = await queryDrive(token, `name='${escapeDriveQuery(submissionId)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`, fetchImpl);
-  return files[0]?.id ?? null;
+  const parentId = await findIncomingVideosFolder(token, fetchImpl);
+  return findChildFolder(token, parentId, submissionId, fetchImpl);
 }
 
 export async function storeDriveFile(
@@ -230,6 +261,7 @@ async function uploadFromDisk(token: string, parentId: string, name: string, dis
   if (!started.ok || !location) {
     throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
   }
+  // One PUT of the whole stream. An interrupted transfer is not resumed; Retry starts a new upload.
   const body = Readable.toWeb(createReadStream(diskPath, { highWaterMark: 64 * 1024 })) as ReadableStream;
   const uploaded = await fetchImpl(location, {
     method: "PUT",
