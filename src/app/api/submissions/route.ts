@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { notesSchema } from "@/lib/notes";
 import { connectionCheck, readGoogleConfig, type SubmitResponse } from "@/server/google/config";
 import { SubmissionNotSaved, submitResearchData } from "@/server/google/submit";
 
@@ -11,7 +12,7 @@ const recordSchema = z.object({
   organizationName: z.string().trim().min(1),
   fieldOfResearch: z.string().trim().min(1),
   researchDetails: z.string().trim().max(8000).optional().default(""),
-  notes: z.string().trim().max(8000).optional().default(""),
+  notes: notesSchema,
 });
 
 export async function POST(request: Request) {
@@ -42,7 +43,11 @@ export async function POST(request: Request) {
   }
   const parsed = recordSchema.safeParse(recordJson);
   if (!parsed.success) {
-    return NextResponse.json(failure("Researcher information is incomplete. Nothing was saved."), { status: 400 });
+    const notesOnly = parsed.error.issues.every((issue) => issue.path[0] === "notes");
+    const message = notesOnly
+      ? "Describe the dog's issue, what the files cover, and what the videos show. Nothing was saved."
+      : "Researcher information is incomplete. Nothing was saved.";
+    return NextResponse.json(failure(message), { status: 400 });
   }
 
   const videos = await readUploads(form.getAll("videos"));

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatFileSize } from "@/lib/files";
+import { notesSchema } from "@/lib/notes";
 import { documentFileError, videoFileError } from "@/lib/research-files";
 import { researcherSchema, type Researcher } from "@/lib/researcher";
 import { isSavedSubmission, type SubmitResponse } from "@/server/google/config";
@@ -32,6 +33,7 @@ export function SubmissionForm() {
   const [videos, setVideos] = useState<LocalFile[]>([]);
   const [documents, setDocuments] = useState<LocalFile[]>([]);
   const [notes, setNotes] = useState("");
+  const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submissionId, setSubmissionId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -59,10 +61,14 @@ export function SubmissionForm() {
   async function submit() {
     setNotice(null);
     setSubmissionId(null);
-    if (videos.length === 0 || videos.some((item) => item.error)) {
+    const parsedNotes = notesSchema.safeParse(notes);
+    const nextNotesError = parsedNotes.success ? null : (parsedNotes.error.issues[0]?.message ?? "Add the required notes.");
+    setNotesError(nextNotesError);
+    const videoProblem = videos.length === 0 || videos.some((item) => item.error);
+    if (videoProblem) {
       setNotice("Add video files before submitting. Nothing was saved.");
-      return;
     }
+    if (!parsedNotes.success || videoProblem) return;
     setPending(true);
     try {
       const check = await fetch("/api/submissions", {
@@ -214,13 +220,35 @@ export function SubmissionForm() {
             />
             <div className="space-y-1.5">
               <Label htmlFor="notes">Additional notes</Label>
+              <div id="notes-help" className="space-y-2 text-sm leading-6 text-muted">
+                <p>Describe the issue the dog is having, what the files cover, and what the videos show.</p>
+                <ul className="list-disc space-y-1 pl-5">
+                  <li>The dog&apos;s issue: which problem it is, the signs, and how they show up in movement.</li>
+                  <li>The files, in moderate detail: what each document discusses and the points it makes.</li>
+                  <li>The videos: the camera view, the gait or behavior recorded, and the movement you want reviewed.</li>
+                </ul>
+              </div>
               <textarea
                 id="notes"
                 value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                className="min-h-24 w-full border border-line px-3 py-2 text-sm"
+                required
+                aria-required="true"
+                aria-invalid={notesError ? true : undefined}
+                aria-describedby={notesError ? "notes-help notes-error" : "notes-help"}
+                placeholder="Example: A Labrador is short-striding on the left forelimb after surgery. The protocol covers the walkway and trial order. Side and front trot videos show a shorter left stride."
+                onChange={(event) => {
+                  setNotes(event.target.value);
+                  if (notesError) setNotesError(null);
+                }}
+                className="min-h-36 w-full border border-line px-3 py-2 text-sm placeholder:text-muted"
               />
-              <p className="text-xs text-muted">Optional</p>
+              {notesError ? (
+                <p id="notes-error" className="text-sm text-danger">
+                  {notesError}
+                </p>
+              ) : (
+                <p className="text-xs text-muted">Required</p>
+              )}
             </div>
             <div className="border border-line bg-surface px-4 py-4">
               <h2 className="text-sm font-semibold text-navy">Summary</h2>
