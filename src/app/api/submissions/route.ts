@@ -64,7 +64,14 @@ async function handleJson(request: Request) {
         return NextResponse.json(failure("The submission id is missing. Nothing was saved."), { status: 400 });
       }
       const saved = await finalizeSubmission({ config, record: record.data, submissionId, failedCount });
-      const response: SubmitResponse = { ok: true, saved: true, connected: true, submissionId: saved.submissionId, partial: saved.partial };
+      const response: SubmitResponse = {
+        ok: true,
+        saved: true,
+        connected: true,
+        submissionId: saved.submissionId,
+        partial: saved.partial,
+        syncPending: saved.syncPending,
+      };
       return NextResponse.json(response);
     }
   } catch (error) {

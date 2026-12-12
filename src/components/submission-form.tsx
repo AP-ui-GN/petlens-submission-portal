@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, FileText, FileVideo, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +10,8 @@ import { notesSchema } from "@/lib/notes";
 import { hasZipMagic, archiveEntryProblem } from "@/lib/archive-path";
 import { classifyDatasetFile } from "@/lib/research-files";
 import { researcherSchema, type Researcher } from "@/lib/researcher";
+import type { FileOutcome } from "@/lib/upload-session";
+import { DRIVE_CHUNK_MULTIPLE, nextChunkRange, uploadPercent } from "@/lib/upload-progress";
 import { applyUploadResult, markForRetry, runUploadQueue, type QueueItem } from "@/lib/upload-session";
 import { listZipEntries } from "@/lib/zip-directory";
 import { isSavedSubmission, type SubmitResponse } from "@/server/google/config";
@@ -19,6 +21,7 @@ type LocalFile = QueueItem & {
   sourceName: string;
   file: File;
   size: number;
+  uploadedBytes: number;
   kind: "video" | "document";
 };
 
@@ -50,9 +53,16 @@ export function SubmissionForm() {
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
+  const [syncPending, setSyncPending] = useState(false);
+  const [consent, setConsent] = useState(false);
   const [pending, setPending] = useState(false);
   const submissionRef = useRef<string | null>(null);
   const filesRef = useRef<LocalFile[]>([]);
+
+  useEffect(() => {
+    const saved = sessionStorage.getItem("petlens-submission-id");
+    if (saved && /^SUB-[A-F0-9]{12}$/.test(saved)) submissionRef.current = saved;
+  }, []);
 
   function nextKey(name: string) {
     fileKey.current += 1;
@@ -121,6 +131,10 @@ export function SubmissionForm() {
     const nextNotesError = parsedNotes.success ? null : (parsedNotes.error.issues[0]?.message ?? "Add the required notes.");
     setNotesError(nextNotesError);
     if (!parsedNotes.success) return;
+    if (!consent) {
+      setNotice("Confirm the data-handling statement before submitting. Nothing was saved.");
+      return;
+    }
     if (!filesRef.current.some((item) => item.kind === "video")) {
       setNotice("Add video files before submitting. Nothing was saved.");
       return;
@@ -153,6 +167,7 @@ export function SubmissionForm() {
         setNotice(`Submission ${saved.submissionId} is recorded. Retry the files that failed.`);
         return;
       }
+      setSyncPending(saved.syncPending);
       setConfirmedId(saved.submissionId);
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
@@ -186,6 +201,7 @@ export function SubmissionForm() {
       throw new Error("message" in body ? body.message : "The submission was not saved.");
     }
     submissionRef.current = body.submissionId;
+    sessionStorage.setItem("petlens-submission-id", body.submissionId);
     return body.submissionId;
   }
 
@@ -197,15 +213,10 @@ export function SubmissionForm() {
       async (sourceKey) => {
         const source = filesRef.current.find((item) => item.sourceKey === sourceKey);
         if (!source) throw new Error("The file is no longer in the queue.");
-        const form = new FormData();
-        form.set("submissionId", submissionId);
-        form.append("file", source.file, source.sourceName);
-        const response = await fetch("/api/submissions", { method: "POST", body: form });
-        const result = (await response.json()) as SubmitResponse;
-        if (!result.ok || !("files" in result)) {
-          throw new Error("message" in result ? result.message : "The file was not uploaded.");
+        if (source.file.name.toLowerCase().endsWith(".zip") || source.sourceName.toLowerCase().endsWith(".zip")) {
+          return uploadZip(submissionId, source, publish, () => filesRef.current);
         }
-        return result.files;
+        return uploadChunked(submissionId, source, publish, () => filesRef.current);
       },
       publish,
       onlySource ? [onlySource] : undefined,
@@ -232,7 +243,11 @@ export function SubmissionForm() {
     return (
       <FormFrame step={2}>
         <h1 className="text-2xl font-semibold text-navy">Submission received</h1>
-        <p className="mt-3 text-sm text-muted">The files and the sheet row were saved.</p>
+        <p className="mt-3 text-sm text-muted">
+          {syncPending
+            ? "The files were saved in Drive. The spreadsheet update is still pending, so those files do not need to be uploaded again."
+            : "The files and the sheet row were saved."}
+        </p>
         <p className="mt-6 text-sm text-navy">
           Submission ID <span className="font-semibold">{confirmedId}</span>
         </p>
@@ -412,6 +427,15 @@ export function SubmissionForm() {
                 <SummaryItem label="Document count" value={String(documents.length)} />
               </dl>
             </div>
+            <label className="flex items-start gap-3 text-sm leading-6 text-navy">
+              <input type="checkbox" className="mt-1" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+              <span>
+                I am submitting this information and these files to PetLens for storage and review. PetLens keeps my name, email,
+                organization, research description, and files in the petlens.app@gmail.com Drive folder for incoming videos, and records
+                the submission in the PetLens spreadsheet. Access is limited to the people who operate that account. Files are not
+                automatically approved, published, or used to train AI models. Questions about a submission can be sent to petlens.app@gmail.com.
+              </span>
+            </label>
             {notice ? (
               <p className="flex items-start gap-2 border border-line bg-white px-4 py-3 text-sm text-navy" role="alert">
                 <AlertCircle size={16} className="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
@@ -632,8 +656,91 @@ function queuedFile(file: File, sourceKey: string, name: string, size: number, k
     size,
     status: "waiting",
     error: null,
+    uploadedBytes: 0,
     kind,
   };
+}
+
+function setUploadBytes(sourceKey: string, uploadedBytes: number, publish: (items: LocalFile[]) => void, current: LocalFile[]) {
+  publish(
+    current.map((item) =>
+      item.sourceKey === sourceKey && item.status !== "uploaded" ? { ...item, uploadedBytes, status: "uploading" } : item,
+    ),
+  );
+}
+
+async function uploadChunked(submissionId: string, source: LocalFile, publish: (items: LocalFile[]) => void, current: () => LocalFile[]) {
+  const started = await fetch("/api/uploads", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      submissionId,
+      name: source.name,
+      size: source.size,
+      mime: source.file.type || "application/octet-stream",
+      idempotencyKey: `${submissionId}:${source.name}:${source.size}`,
+      relativePath: source.name,
+    }),
+  });
+  const startBody = (await started.json()) as { ok?: boolean; uploadId?: string; uploadedBytes?: number; complete?: boolean; fileId?: string; message?: string };
+  if (!started.ok || !startBody.uploadId) throw new Error(startBody.message || "The upload was not started.");
+  if (startBody.complete && startBody.fileId) {
+    return [{ name: source.name, ok: true as const, fileId: startBody.fileId, kind: source.kind, size: source.size }];
+  }
+  let offset = Number(startBody.uploadedBytes) || 0;
+  setUploadBytes(source.sourceKey, offset, publish, current());
+  let fileId = startBody.fileId;
+  while (offset < source.size) {
+    const range = nextChunkRange(offset, source.size, DRIVE_CHUNK_MULTIPLE);
+    if (!range) throw new Error("The upload chunk was not readable.");
+    const response = await fetch(`/api/uploads/${startBody.uploadId}`, {
+      method: "PUT",
+      headers: { "content-range": `bytes ${range.start}-${range.end}/${source.size}` },
+      body: source.file.slice(range.start, range.end + 1),
+    });
+    const body = (await response.json()) as { ok?: boolean; uploadedBytes?: number; fileId?: string; message?: string; complete?: boolean };
+    if (!response.ok) throw new Error(body.message || "Drive did not accept the upload chunk.");
+    offset = Number(body.uploadedBytes) || range.end + 1;
+    fileId = body.fileId || fileId;
+    setUploadBytes(source.sourceKey, offset, publish, current());
+    if (body.complete && fileId) break;
+  }
+  if (!fileId) throw new Error("Drive did not store the file.");
+  return [{ name: source.name, ok: true as const, fileId, kind: source.kind, size: source.size }];
+}
+
+function uploadZip(submissionId: string, source: LocalFile, publish: (items: LocalFile[]) => void, current: () => LocalFile[]) {
+  return new Promise<FileOutcome[]>((resolve, reject) => {
+    const form = new FormData();
+    form.set("submissionId", submissionId);
+    form.append("file", source.file, source.sourceName);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", "/api/submissions");
+    xhr.upload.onprogress = (event) => {
+      if (!event.lengthComputable || event.total <= 0) return;
+      const transferred = event.loaded >= event.total ? event.total - 1 : event.loaded;
+      setUploadBytes(source.sourceKey, Math.max(transferred, 0), publish, current());
+    };
+    xhr.onload = () => {
+      const result = JSON.parse(xhr.responseText) as { ok?: boolean; files?: { name: string; ok: boolean; fileId?: string; message?: string; kind?: LocalFile["kind"]; size?: number }[]; message?: string };
+      if (xhr.status >= 200 && xhr.status < 300 && result.ok && result.files) {
+        resolve(
+          result.files.map((file) => ({
+            name: file.name,
+            ok: Boolean(file.ok && file.fileId),
+            fileId: file.fileId,
+            message: file.message,
+            kind: file.kind ?? source.kind,
+            size: file.size ?? source.size,
+          })),
+        );
+        return;
+      }
+      reject(new Error(result.message || "The file was not uploaded."));
+    };
+    xhr.onerror = () => reject(new Error("The file was not uploaded."));
+    xhr.send(form);
+  });
 }
 
 function FileQueue({
@@ -647,6 +754,10 @@ function FileQueue({
 }) {
   const completed = files.filter((item) => item.status === "uploaded").length;
   const failed = files.filter((item) => item.status === "failed").length;
+  const remaining = Math.max(files.length - completed - failed, 0);
+  const totalBytes = files.reduce((sum, item) => sum + item.size, 0);
+  const transferred = files.reduce((sum, item) => sum + (item.status === "uploaded" ? item.size : item.uploadedBytes), 0);
+  const percent = uploadPercent(transferred, totalBytes);
   const [scrollTop, setScrollTop] = useState(0);
   const rowHeight = 56;
   const viewport = 320;
@@ -656,14 +767,15 @@ function FileQueue({
 
   return (
     <div>
-      <dl className="mb-3 grid gap-3 text-sm sm:grid-cols-4">
+      <dl className="mb-3 grid gap-3 text-sm sm:grid-cols-5">
         <Count label="Count" value={String(files.length)} />
-        <Count label="Overall progress" value={files.length === 0 ? "No files" : `${completed} of ${files.length} uploaded`} />
+        <Count label="Overall progress" value={files.length === 0 ? "No files" : `${percent}%`} />
         <Count label="Completed" value={String(completed)} />
+        <Count label="Remaining" value={String(remaining)} />
         <Count label="Failed" value={String(failed)} />
       </dl>
       <div className="h-2 border border-line bg-white">
-        <div className="h-full bg-teal" style={{ width: files.length === 0 ? "0%" : `${(completed / files.length) * 100}%` }} />
+        <div className="h-full bg-teal" style={{ width: `${percent}%` }} />
       </div>
       <div
         className="mt-3 max-h-80 overflow-y-auto border border-line bg-white"
@@ -684,7 +796,7 @@ function FileQueue({
                   {item.error ? <span className="mt-0.5 block truncate text-xs text-danger">{item.error}</span> : null}
                 </span>
                 <span className="text-muted">{formatFileSize(item.size)}</span>
-                <span className="text-muted">{statusLabel(item.status)}</span>
+                <span className="text-muted">{statusLabel(item)}</span>
                 {item.status === "failed" ? (
                   <Button type="button" variant="outline" size="sm" onClick={() => onRetry(item.key)}>
                     Retry
@@ -701,10 +813,10 @@ function FileQueue({
   );
 }
 
-function statusLabel(status: LocalFile["status"]) {
-  if (status === "uploaded") return "Uploaded";
-  if (status === "uploading") return "Uploading";
-  if (status === "failed") return "Failed";
+function statusLabel(item: LocalFile) {
+  if (item.status === "uploaded") return "Uploaded";
+  if (item.status === "uploading") return `Uploading ${uploadPercent(item.uploadedBytes, item.size)}%`;
+  if (item.status === "failed") return "Failed";
   return "Waiting";
 }
 

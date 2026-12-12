@@ -61,7 +61,7 @@ export type SubmitResponse =
   | { ok: true; saved: false; connected: true }
   | { ok: true; saved: false; connected: true; submissionId: string }
   | { ok: true; saved: false; connected: true; submissionId: string; files: StoredFileResult[] }
-  | { ok: true; saved: true; connected: true; submissionId: string; partial: boolean }
+  | { ok: true; saved: true; connected: true; submissionId: string; partial: boolean; syncPending: boolean }
   | { ok: false; saved: false; connected: false; message: string }
   | { ok: false; saved: false; connected: true; message: string };
 
@@ -74,6 +74,13 @@ export function connectionCheck(env: NodeJS.ProcessEnv = process.env): { status:
 
 export function isSavedSubmission(
   body: SubmitResponse,
-): body is { ok: true; saved: true; connected: true; submissionId: string; partial: boolean } {
-  return body.ok === true && body.saved === true && "submissionId" in body && body.submissionId.trim().length > 0 && "partial" in body;
+): body is { ok: true; saved: true; connected: true; submissionId: string; partial: boolean; syncPending: boolean } {
+  return (
+    body.ok === true &&
+    body.saved === true &&
+    "submissionId" in body &&
+    body.submissionId.trim().length > 0 &&
+    "partial" in body &&
+    "syncPending" in body
+  );
 }

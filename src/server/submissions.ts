@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { getDatabase } from "@/server/db";
 import { classifyDatasetFile, fileExtension, mimeTypeFor } from "@/lib/research-files";
 import type { UploadLimits } from "@/lib/limits";
 import type { FileOutcome } from "@/lib/upload-session";
@@ -157,22 +159,36 @@ export async function finalizeSubmission(input: {
     if (classified.kind === "video") videoCount += 1;
     if (classified.kind === "document") documentCount += 1;
   }
-  await upsertSubmissionRow(
-    token,
-    input.config.sheetId,
-    submissionRow({
-      submissionId: input.submissionId,
-      record: input.record,
-      videoCount,
-      documentCount,
-      folderId,
-      fileIds: stored.map((file) => file.id),
-      date: (input.now ?? new Date()).toISOString(),
-      status: input.failedCount > 0 ? "Partial" : "Received",
-    }),
-    fetchImpl,
-  );
-  return { submissionId: input.submissionId, partial: input.failedCount > 0 };
+  let syncPending = false;
+  try {
+    await upsertSubmissionRow(
+      token,
+      input.config.sheetId,
+      submissionRow({
+        submissionId: input.submissionId,
+        record: input.record,
+        videoCount,
+        documentCount,
+        folderId,
+        fileIds: stored.map((file) => file.id),
+        date: (input.now ?? new Date()).toISOString(),
+        status: input.failedCount > 0 ? "Partial" : "Received",
+      }),
+      fetchImpl,
+    );
+  } catch (error) {
+    syncPending = true;
+    recordSyncFailure(input.submissionId, error);
+  }
+  return { submissionId: input.submissionId, partial: input.failedCount > 0, syncPending };
+}
+
+function recordSyncFailure(submissionId: string, error: unknown) {
+  const db = getDatabase();
+  db.prepare(
+    `INSERT INTO sync_jobs (id, submission_id, operation, retry_count, status, last_error, last_attempt)
+     VALUES (?, ?, 'submissions-row', 0, 'pending', ?, ?)`,
+  ).run(`job-${randomBytes(6).toString("hex")}`, submissionId, error instanceof Error ? error.message : "Sheets sync failed", new Date().toISOString());
 }
 
 function fileError(error: unknown, name: string) {
