@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+:root {
+  --background: #ffffff;
+  --foreground: #142033;
+  --navy: #0b2545;
+  --navy-ink: #07182e;
+  --surface: #f4f6f8;
+  --line: #e2e6ea;
+  --muted: #5c6b7a;
+  --teal: #0f6e6e;
+  --danger: #8c2f2f;
+  --card: #ffffff;
+  --primary: #0b2545;
+  --primary-foreground: #ffffff;
+  --border: #e2e6ea;
+  --input: #e2e6ea;
+  --ring: #0f6e6e;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-navy: var(--navy);
+  --color-navy-ink: var(--navy-ink);
+  --color-surface: var(--surface);
+  --color-line: var(--line);
+  --color-muted: var(--muted);
+  --color-teal: var(--teal);
+  --color-danger: var(--danger);
+  --color-card: var(--card);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --font-sans: var(--font-source-sans);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-source-sans), "Source Sans 3", "Segoe UI", sans-serif;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 2px;
+}
