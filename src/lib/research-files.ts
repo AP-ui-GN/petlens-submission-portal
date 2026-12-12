@@ -1,5 +1,3 @@
-import { ArchiveError, expandResearchFiles, type ExpandedFile } from "@/lib/archive";
-
 const VIDEO_EXTENSIONS = [".mp4", ".mov", ".avi"];
 const DOCUMENT_EXTENSIONS = [".pdf", ".doc", ".docx", ".txt", ".csv", ".xls", ".xlsx", ".ppt", ".pptx"];
 
@@ -24,45 +22,19 @@ export function documentFileError(name: string, size: number) {
   return null;
 }
 
-export type ClassifiedResearchFile = ExpandedFile & {
-  error: string | null;
-};
-
-export function classifyResearchFiles(files: ExpandedFile[]) {
-  const videos: ClassifiedResearchFile[] = [];
-  const documents: ClassifiedResearchFile[] = [];
-  const rejected: { name: string; reason: string }[] = [];
-  for (const file of files) {
-    const extension = fileExtension(file.name);
-    if (VIDEO_EXTENSIONS.includes(extension)) {
-      videos.push({ ...file, error: videoFileError(file.name, file.bytes.byteLength) });
-    } else if (DOCUMENT_EXTENSIONS.includes(extension)) {
-      documents.push({ ...file, error: documentFileError(file.name, file.bytes.byteLength) });
-    } else {
-      rejected.push({ name: file.name, reason: "Use a video (MP4, MOV, or AVI) or a supported document." });
-    }
+export function classifyDatasetFile(name: string, size: number):
+  | { kind: "video" | "document"; error: string | null }
+  | { kind: "rejected"; reason: string } {
+  const extension = fileExtension(name);
+  if (VIDEO_EXTENSIONS.includes(extension)) {
+    const error = videoFileError(name, size);
+    return error ? { kind: "rejected", reason: error } : { kind: "video", error: null };
   }
-  return { videos, documents, rejected };
-}
-
-export async function sortUploadBytes(files: ExpandedFile[]) {
-  const videos: ClassifiedResearchFile[] = [];
-  const documents: ClassifiedResearchFile[] = [];
-  const rejected: { name: string; reason: string }[] = [];
-  for (const file of files) {
-    try {
-      const sorted = classifyResearchFiles(await expandResearchFiles([file]));
-      videos.push(...sorted.videos);
-      documents.push(...sorted.documents);
-      rejected.push(...sorted.rejected);
-    } catch (error) {
-      rejected.push({
-        name: file.name,
-        reason: error instanceof ArchiveError ? error.message : "The ZIP could not be opened.",
-      });
-    }
+  if (DOCUMENT_EXTENSIONS.includes(extension)) {
+    const error = documentFileError(name, size);
+    return error ? { kind: "rejected", reason: error } : { kind: "document", error: null };
   }
-  return { videos, documents, rejected };
+  return { kind: "rejected", reason: "Use a video (MP4, MOV, or AVI) or a supported document." };
 }
 
 export function mimeTypeFor(name: string) {

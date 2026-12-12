@@ -2,6 +2,10 @@
 
 Two steps: Researcher Information, then Upload Dataset.
 
-The upload step lists every selected video and document, with count, per-file status, overall progress, failures, and retry. There is no small file-count cap.
+The upload step is one file area, split into videos and documents. Each row shows Waiting, Uploading, Uploaded, or Failed. The counts use those statuses. There is no percent complete. Retry uploads that failed file again and leaves it in the queue. Files already marked Uploaded are not sent again.
 
-Submit is blocked when Google OAuth is not configured. The screen says nothing was saved. A confirmation and submission ID appear only after Drive and the sheet row are both saved.
+A ZIP is listed from its central directory, then opened on the server. Unsupported files stay visible under Not included with the reason they were rejected.
+
+Submit is blocked when Google OAuth is not configured. The screen says nothing was saved. A confirmation and submission ID appear only after Drive has stored every selected file and Sheets has written the row. If some files fail, the submission ID is shown on the upload step and the sheet status is Partial.
+
+File size, submission size, and ZIP limits are configurable. See `.env.example`.

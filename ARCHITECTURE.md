@@ -1,13 +1,13 @@
 # Architecture
 
-The app is one form with two steps. Step 1 keeps the researcher fields in the browser. Step 2 keeps selected files in the browser until submit.
+The app is one form with two steps. Step 1 keeps the researcher fields in the browser. Step 2 keeps selected files in the browser until each file is uploaded.
 
-`POST /api/submissions` with JSON only checks whether server-side Google OAuth is configured. That response never includes a submission ID.
+`POST /api/submissions` with JSON `{"intent":"check"}` only checks whether server-side Google OAuth is configured. That response never includes a submission ID.
 
-A multipart submit runs only after that check says Google is connected. The server then:
+When the check says Google is connected, submit does three things:
 
-1. Refreshes an OAuth token for petlens.app@gmail.com. No password is sent.
-2. Creates a Drive folder named with a new submission ID and uploads the files into it.
-3. Appends one row to the `SUBMISSIONS` tab of the spreadsheet `Data - PETLENS FORM`.
+1. `{"intent":"create"}` refreshes an OAuth token for petlens.app@gmail.com and creates a Drive folder named with a new submission ID. No password is sent. This response includes the submission ID and `saved: false`.
+2. One multipart request per selected file. The server streams that file to a temporary directory, enforces the upload limits, and uploads it to the submission folder. A ZIP is inspected and extracted in that directory. Each extracted dataset file is uploaded under its original name. The temporary directory is removed after the request succeeds or fails.
+3. `{"intent":"finalize"}` lists the files in the Drive folder and upserts one row on the `SUBMISSIONS` tab of `Data - PETLENS FORM`. A later retry updates that same row instead of appending another one.
 
-`OWNER DATA`, `DOG DATA`, `CONSENT`, `RESPONSES`, `BATCH SUBMISSIONS`, and `VIDEO INVENTORY` are not updated. The confirmation screen renders only when the server returns `saved: true` and a submission ID from that completed save.
+`OWNER DATA`, `DOG DATA`, `CONSENT`, `RESPONSES`, `BATCH SUBMISSIONS`, and `VIDEO INVENTORY` are not updated. The confirmation screen renders only when finalize returns `saved: true`, `partial: false`, and a submission ID. A partial save stays on the upload step, shows the submission ID, and leaves failed files in the queue with Retry.

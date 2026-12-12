@@ -7,16 +7,19 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatFileSize } from "@/lib/files";
 import { notesSchema } from "@/lib/notes";
-import { mimeTypeFor, sortUploadBytes } from "@/lib/research-files";
+import { hasZipMagic, archiveEntryProblem } from "@/lib/archive-path";
+import { classifyDatasetFile } from "@/lib/research-files";
 import { researcherSchema, type Researcher } from "@/lib/researcher";
+import { applyUploadResult, markForRetry, runUploadQueue, type QueueItem } from "@/lib/upload-session";
+import { listZipEntries } from "@/lib/zip-directory";
 import { isSavedSubmission, type SubmitResponse } from "@/server/google/config";
 import { cn } from "@/lib/utils";
 
-type LocalFile = {
-  key: string;
-  name: string;
+type LocalFile = QueueItem & {
+  sourceName: string;
   file: File;
-  error: string | null;
+  size: number;
+  kind: "video" | "document";
 };
 
 type RejectedFile = {
@@ -46,15 +49,20 @@ export function SubmissionForm() {
   const [notes, setNotes] = useState("");
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [submissionId, setSubmissionId] = useState<string | null>(null);
+  const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-
-  const videoFailures = videos.filter((item) => item.error).length;
-  const documentFailures = documents.filter((item) => item.error).length;
+  const submissionRef = useRef<string | null>(null);
+  const filesRef = useRef<LocalFile[]>([]);
 
   function nextKey(name: string) {
     fileKey.current += 1;
     return `${name}-${fileKey.current}`;
+  }
+
+  function publish(next: LocalFile[]) {
+    filesRef.current = next;
+    setVideos(next.filter((item) => item.kind === "video"));
+    setDocuments(next.filter((item) => item.kind === "document"));
   }
 
   async function addResearchFiles(list: File[]) {
@@ -63,19 +71,16 @@ export function SubmissionForm() {
     setOpening(true);
     setNotice(null);
     try {
-      const sorted = await sortUploadBytes(
-        await Promise.all(
-          list.map(async (file) => ({
-            name: file.name,
-            bytes: new Uint8Array(await file.arrayBuffer()),
-          })),
-        ),
-      );
-      const videoFiles = sorted.videos.map((file) => toLocalFile(file, nextKey(file.name)));
-      const documentFiles = sorted.documents.map((file) => toLocalFile(file, nextKey(file.name)));
-      const rejectedFiles = sorted.rejected.map((file) => ({ key: nextKey(file.name), name: file.name, reason: file.reason }));
-      setVideos((current) => [...current, ...videoFiles]);
-      setDocuments((current) => [...current, ...documentFiles]);
+      const videoFiles: LocalFile[] = [];
+      const documentFiles: LocalFile[] = [];
+      const rejectedFiles: RejectedFile[] = [];
+      for (const file of list) {
+        const described = await describeIncomingFile(file, nextKey);
+        videoFiles.push(...described.videos);
+        documentFiles.push(...described.documents);
+        rejectedFiles.push(...described.rejected);
+      }
+      publish([...filesRef.current, ...videoFiles, ...documentFiles]);
       setRejected((current) => [...current, ...rejectedFiles]);
     } finally {
       openingRef.current = false;
@@ -101,59 +106,135 @@ export function SubmissionForm() {
   }
 
   async function submit() {
+    await sendPending();
+  }
+
+  async function retryFile(key: string) {
+    const sourceKey = filesRef.current.find((item) => item.key === key)?.sourceKey;
+    if (!sourceKey) return;
+    await sendPending(sourceKey, key);
+  }
+
+  async function sendPending(onlySource?: string, retryKey?: string) {
     setNotice(null);
-    setSubmissionId(null);
     const parsedNotes = notesSchema.safeParse(notes);
     const nextNotesError = parsedNotes.success ? null : (parsedNotes.error.issues[0]?.message ?? "Add the required notes.");
     setNotesError(nextNotesError);
-    const videoProblem = videos.length === 0 || videos.some((item) => item.error);
-    if (videoProblem) {
+    if (!parsedNotes.success) return;
+    if (!filesRef.current.some((item) => item.kind === "video")) {
       setNotice("Add video files before submitting. Nothing was saved.");
+      return;
     }
-    if (!parsedNotes.success || videoProblem) return;
     setPending(true);
     try {
-      const check = await fetch("/api/submissions", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ intent: "check" }),
-      });
-      const status = (await check.json()) as SubmitResponse;
-      if (!isSavedSubmission(status) && (!status.ok || status.saved || !status.connected)) {
-        setNotice("message" in status ? status.message : "The submission was not saved.");
+      const connected = await googleIsConnected();
+      if (!connected.ok) {
+        const sources = onlySource
+          ? [onlySource]
+          : [...new Set(filesRef.current.filter((item) => item.status !== "uploaded").map((item) => item.sourceKey))];
+        let next = filesRef.current;
+        for (const sourceKey of sources) next = applyUploadResult(next, sourceKey, null, connected.message);
+        publish(next);
+        setNotice(connected.message);
         return;
       }
-      const form = new FormData();
-      form.set(
-        "record",
-        JSON.stringify({
-          ...researcher,
-          notes,
-        }),
-      );
-      for (const item of videos) form.append("videos", item.file, item.name);
-      for (const item of documents.filter((entry) => !entry.error)) form.append("documents", item.file, item.name);
-      const response = await fetch("/api/submissions", { method: "POST", body: form });
-      const result = (await response.json()) as SubmitResponse;
-      if (isSavedSubmission(result)) {
-        setSubmissionId(result.submissionId);
+      const items = retryKey ? markForRetry(filesRef.current, retryKey) : filesRef.current;
+      if (retryKey) publish(items);
+      const uploadedItems = await uploadSources(items, onlySource);
+      const failed = uploadedItems.filter((item) => item.status === "failed");
+      const stored = uploadedItems.filter((item) => item.status === "uploaded");
+      if (stored.length === 0) {
+        setNotice(failed[0]?.error ?? "Nothing was saved.");
         return;
       }
-      setNotice("message" in result ? result.message : "The submission was not saved.");
-    } catch {
-      setNotice("The submission was not saved.");
+      const saved = await finalize(failed.length);
+      if (!saved) return;
+      if (saved.partial || failed.length > 0) {
+        setNotice(`Submission ${saved.submissionId} is recorded. Retry the files that failed.`);
+        return;
+      }
+      setConfirmedId(saved.submissionId);
+    } catch (error) {
+      setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
     } finally {
       setPending(false);
     }
   }
 
-  if (submissionId) {
+  async function googleIsConnected(): Promise<{ ok: true } | { ok: false; message: string }> {
+    const check = await fetch("/api/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ intent: "check" }),
+    });
+    const status = (await check.json()) as SubmitResponse;
+    if (!status.ok || !status.connected || status.saved) {
+      return { ok: false, message: "message" in status ? status.message : "The submission was not saved." };
+    }
+    return { ok: true };
+  }
+
+  async function ensureSubmission() {
+    if (submissionRef.current) return submissionRef.current;
+    const response = await fetch("/api/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ intent: "create", record: { ...researcher, notes } }),
+    });
+    const body = (await response.json()) as SubmitResponse;
+    if (!body.ok || body.saved || !("submissionId" in body) || !body.submissionId) {
+      throw new Error("message" in body ? body.message : "The submission was not saved.");
+    }
+    submissionRef.current = body.submissionId;
+    return body.submissionId;
+  }
+
+  async function uploadSources(items: LocalFile[], onlySource?: string) {
+    const submissionId = await ensureSubmission();
+    return runUploadQueue(
+      items,
+      1,
+      async (sourceKey) => {
+        const source = filesRef.current.find((item) => item.sourceKey === sourceKey);
+        if (!source) throw new Error("The file is no longer in the queue.");
+        const form = new FormData();
+        form.set("submissionId", submissionId);
+        form.append("file", source.file, source.sourceName);
+        const response = await fetch("/api/submissions", { method: "POST", body: form });
+        const result = (await response.json()) as SubmitResponse;
+        if (!result.ok || !("files" in result)) {
+          throw new Error("message" in result ? result.message : "The file was not uploaded.");
+        }
+        return result.files;
+      },
+      publish,
+      onlySource ? [onlySource] : undefined,
+    );
+  }
+
+  async function finalize(failedCount: number) {
+    const submissionId = submissionRef.current;
+    if (!submissionId) return null;
+    const response = await fetch("/api/submissions", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ intent: "finalize", submissionId, failedCount, record: { ...researcher, notes } }),
+    });
+    const result = (await response.json()) as SubmitResponse;
+    if (!isSavedSubmission(result)) {
+      setNotice("message" in result ? result.message : "The submission was not saved.");
+      return null;
+    }
+    return result;
+  }
+
+  if (confirmedId) {
     return (
       <FormFrame step={2}>
         <h1 className="text-2xl font-semibold text-navy">Submission received</h1>
         <p className="mt-3 text-sm text-muted">The files and the sheet row were saved.</p>
         <p className="mt-6 text-sm text-navy">
-          Submission ID <span className="font-semibold">{submissionId}</span>
+          Submission ID <span className="font-semibold">{confirmedId}</span>
         </p>
       </FormFrame>
     );
@@ -232,7 +313,7 @@ export function SubmissionForm() {
               <div className="border-b border-line px-4 py-4">
                 <h2 className="text-sm font-semibold text-navy">Research files</h2>
                 <p className="mt-2 text-sm leading-6 text-muted">
-                  Drop MP4, MOV, or AVI videos, supporting documents, or a ZIP. The ZIP is opened and the files inside are split into the lists below.
+                  Drop MP4, MOV, or AVI videos, supporting documents, or a ZIP. Each file uploads on its own. A ZIP is opened on the server, and Retry sends only the failed file again.
                 </p>
               </div>
               <div className="p-4">
@@ -258,26 +339,14 @@ export function SubmissionForm() {
                   <FileVideo size={16} aria-hidden="true" />
                   Videos
                 </h3>
-                <FileQueue
-                  files={videos}
-                  empty="No videos selected."
-                  completed={0}
-                  failed={videoFailures}
-                  onRetry={(key) => setVideos((current) => current.filter((item) => item.key !== key))}
-                />
+                <FileQueue files={videos} empty="No videos selected." onRetry={(key) => void retryFile(key)} />
               </div>
               <div className="space-y-3 border-t border-line px-4 py-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-navy">
                   <FileText size={16} aria-hidden="true" />
                   Documents
                 </h3>
-                <FileQueue
-                  files={documents}
-                  empty="No documents selected."
-                  completed={0}
-                  failed={documentFailures}
-                  onRetry={(key) => setDocuments((current) => current.filter((item) => item.key !== key))}
-                />
+                <FileQueue files={documents} empty="No documents selected." onRetry={(key) => void retryFile(key)} />
               </div>
               {rejected.length > 0 ? (
                 <div className="border-t border-line px-4 py-4">
@@ -495,31 +564,89 @@ function DropZone({
   );
 }
 
-function toLocalFile(file: { name: string; bytes: Uint8Array; error: string | null }, key: string): LocalFile {
-  const leaf = file.name.split("/").pop() || file.name;
-  const copy = new ArrayBuffer(file.bytes.byteLength);
-  new Uint8Array(copy).set(file.bytes);
+function describeIncomingFile(file: File, nextKey: (name: string) => string): Promise<{
+  videos: LocalFile[];
+  documents: LocalFile[];
+  rejected: RejectedFile[];
+}> {
+  return classifyBrowserFile(file, nextKey);
+}
+
+async function classifyBrowserFile(file: File, nextKey: (name: string) => string) {
+  const header = new Uint8Array(await file.slice(0, Math.min(4, file.size)).arrayBuffer());
+  const sourceKey = nextKey(file.name);
+  if (hasZipMagic(header) || file.name.toLowerCase().endsWith(".zip")) {
+    if (!hasZipMagic(header)) {
+      return { videos: [], documents: [], rejected: [{ key: nextKey(file.name), name: file.name, reason: "This file is not a valid ZIP archive." }] };
+    }
+    try {
+      const entries = await listZipEntries(file);
+      return entriesToQueue(file, sourceKey, entries, nextKey);
+    } catch {
+      return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey)], documents: [], rejected: [] };
+    }
+  }
+  const classified = classifyDatasetFile(file.name, file.size);
+  if (classified.kind === "rejected") {
+    return { videos: [], documents: [], rejected: [{ key: nextKey(file.name), name: file.name, reason: classified.reason }] };
+  }
+  const item = queuedFile(file, sourceKey, file.name, file.size, classified.kind, nextKey);
+  return classified.kind === "video"
+    ? { videos: [item], documents: [], rejected: [] }
+    : { videos: [], documents: [item], rejected: [] };
+}
+
+function entriesToQueue(file: File, sourceKey: string, entries: { name: string; uncompressedSize: number }[], nextKey: (name: string) => string) {
+  const videos: LocalFile[] = [];
+  const documents: LocalFile[] = [];
+  const rejected: RejectedFile[] = [];
+  for (const entry of entries) {
+    const name = entry.name.replaceAll("\\", "/");
+    const problem = archiveEntryProblem(name);
+    if (problem) {
+      rejected.push({ key: nextKey(name), name, reason: problem });
+      continue;
+    }
+    const classified = classifyDatasetFile(name, entry.uncompressedSize);
+    if (classified.kind === "rejected") {
+      rejected.push({ key: nextKey(name), name, reason: classified.reason });
+      continue;
+    }
+    const item = queuedFile(file, sourceKey, name, entry.uncompressedSize, classified.kind, nextKey);
+    if (classified.kind === "video") videos.push(item);
+    else documents.push(item);
+  }
+  if (entries.length === 0) {
+    rejected.push({ key: nextKey(file.name), name: file.name, reason: "The archive does not contain any files." });
+  }
+  return { videos, documents, rejected };
+}
+
+function queuedFile(file: File, sourceKey: string, name: string, size: number, kind: "video" | "document", nextKey: (name: string) => string): LocalFile {
   return {
-    key,
-    name: file.name,
-    file: new File([copy], leaf, { type: mimeTypeFor(file.name) }),
-    error: file.error,
+    key: nextKey(name),
+    name,
+    sourceKey,
+    sourceName: file.name,
+    file,
+    size,
+    status: "waiting",
+    error: null,
+    kind,
   };
 }
 
 function FileQueue({
   files,
   empty,
-  completed,
-  failed,
   onRetry,
 }: {
   files: LocalFile[];
   empty: string;
-  completed: number;
-  failed: number;
   onRetry: (key: string) => void;
 }) {
+  const completed = files.filter((item) => item.status === "uploaded").length;
+  const failed = files.filter((item) => item.status === "failed").length;
   const [scrollTop, setScrollTop] = useState(0);
   const rowHeight = 56;
   const viewport = 320;
@@ -531,7 +658,7 @@ function FileQueue({
     <div>
       <dl className="mb-3 grid gap-3 text-sm sm:grid-cols-4">
         <Count label="Count" value={String(files.length)} />
-        <Count label="Overall progress" value={files.length === 0 ? "No files" : `${completed} of ${files.length} sent`} />
+        <Count label="Overall progress" value={files.length === 0 ? "No files" : `${completed} of ${files.length} uploaded`} />
         <Count label="Completed" value={String(completed)} />
         <Count label="Failed" value={String(failed)} />
       </dl>
@@ -556,14 +683,14 @@ function FileQueue({
                   {item.name}
                   {item.error ? <span className="mt-0.5 block truncate text-xs text-danger">{item.error}</span> : null}
                 </span>
-                <span className="text-muted">{formatFileSize(item.file.size)}</span>
-                <span className="text-muted">{item.error ? "Failed" : "Not sent"}</span>
-                {item.error ? (
+                <span className="text-muted">{formatFileSize(item.size)}</span>
+                <span className="text-muted">{statusLabel(item.status)}</span>
+                {item.status === "failed" ? (
                   <Button type="button" variant="outline" size="sm" onClick={() => onRetry(item.key)}>
                     Retry
                   </Button>
                 ) : (
-                  <span className="text-xs text-muted">0%</span>
+                  <span />
                 )}
               </div>
             ))}
@@ -572,6 +699,13 @@ function FileQueue({
       </div>
     </div>
   );
+}
+
+function statusLabel(status: LocalFile["status"]) {
+  if (status === "uploaded") return "Uploaded";
+  if (status === "uploading") return "Uploading";
+  if (status === "failed") return "Failed";
+  return "Waiting";
 }
 
 function Count({ label, value }: { label: string; value: string }) {

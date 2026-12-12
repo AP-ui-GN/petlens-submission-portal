@@ -1,58 +1,115 @@
 import assert from "node:assert/strict";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
-import { strToU8, zipSync } from "fflate";
-import { safeArchivePath } from "../src/lib/archive";
-import { sortUploadBytes, videoFileError } from "../src/lib/research-files";
+import { zipSync } from "fflate";
+import { archiveEntryProblem, compressionProblem } from "../src/lib/archive-path";
+import { readZipDirectory } from "../src/lib/zip-directory";
+import { defaultUploadLimits, type UploadLimits } from "../src/lib/limits";
+import { archiveFlagsProblem, directoryHasPayload, extractArchive } from "../src/server/uploads/extract-zip";
 
-describe("zip uploads", () => {
-  it("opens a zip, including a zip inside it, and sorts videos from documents", async () => {
-    const inner = zipSync({ "inside.mp4": new Uint8Array([7, 7]) });
-    const archive = zipSync({
-      "walk.mp4": new Uint8Array([1, 2, 3]),
-      "protocol.pdf": strToU8("Study protocol"),
-      "notes.txt": strToU8("Trial order"),
-      "skip.exe": new Uint8Array([9]),
-      "empty.mov": new Uint8Array(),
-      "../secret.pdf": strToU8("hidden"),
-      "__MACOSX/._walk.mp4": new Uint8Array([1]),
-      "session/front.avi": new Uint8Array([4]),
-      "more.zip": inner,
-    });
+const limits: UploadLimits = { ...defaultUploadLimits, maxArchiveDepth: 3 };
 
-    const sorted = await sortUploadBytes([{ name: "dataset.zip", bytes: archive }]);
-    const videos = new Map(sorted.videos.map((file) => [file.name, file.error]));
-    const documents = sorted.documents.map((file) => file.name).sort();
-
-    assert.equal(videos.get("walk.mp4"), null);
-    assert.equal(videos.get("session/front.avi"), null);
-    assert.equal(videos.get("inside.mp4"), null);
-    assert.equal(videos.get("empty.mov"), "The file is empty.");
-    assert.deepEqual(documents, ["notes.txt", "protocol.pdf", "secret.pdf"]);
-    assert.equal(sorted.rejected.some((file) => file.name === "skip.exe"), true);
-    assert.equal(sorted.rejected.some((file) => file.name.includes("__MACOSX")), false);
-    assert.equal(sorted.videos.some((file) => file.name.endsWith(".zip")), false);
-    assert.equal(videoFileError("clip.zip", 10)?.includes("MP4"), true);
+describe("zip inspection", () => {
+  it("extracts supported files inside the temp directory and reports an unsafe entry", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-zip-"));
+    try {
+      const archive = zipSync({
+        "walk.mp4": new Uint8Array([1, 2, 3, 4]),
+        "protocol.pdf": new Uint8Array([9, 9, 9]),
+        "session/front.avi": new Uint8Array([4]),
+        "skip.exe": new Uint8Array([7]),
+        "../outside.mp4": new Uint8Array([5, 5]),
+        "/tmp/absolute.mp4": new Uint8Array([6]),
+      });
+      const zipPath = path.join(dir, "dataset.zip");
+      const dest = path.join(dir, "extract");
+      await writeFile(zipPath, archive);
+      const { mkdir } = await import("node:fs/promises");
+      await mkdir(dest);
+      const results = await extractArchive(zipPath, dest, limits);
+      const stored = results.filter((entry) => entry.path);
+      assert.equal(stored.length, 3);
+      for (const entry of stored) {
+        const relative = path.relative(dest, entry.path ?? "");
+        assert.equal(relative.startsWith(".."), false);
+        assert.equal(Buffer.compare(await readFile(entry.path ?? ""), Buffer.from(entry.name.endsWith("walk.mp4") ? [1, 2, 3, 4] : entry.name.endsWith("pdf") ? [9, 9, 9] : [4])) >= 0, true);
+      }
+      assert.equal(results.some((entry) => entry.message === "Archive entry tries to leave the submission directory."), true);
+      assert.equal(results.some((entry) => entry.message === "Archive entry has an absolute path."), true);
+      assert.equal(results.some((entry) => entry.name === "skip.exe" && entry.message?.includes("MP4")), true);
+      const names = await readdir(dir, { recursive: true });
+      assert.equal(names.some((name) => String(name).includes("outside") || String(name).includes("absolute")), false);
+      const listed = readZipDirectory(archive);
+      assert.equal(listed.some((entry) => entry.name === "walk.mp4"), true);
+      assert.equal(listed.some((entry) => entry.name === "protocol.pdf"), true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
-  it("keeps a loose video and document split without a zip", async () => {
-    const sorted = await sortUploadBytes([
-      { name: "walk.mp4", bytes: new Uint8Array([1]) },
-      { name: "protocol.pdf", bytes: strToU8("protocol") },
-    ]);
-    assert.deepEqual(sorted.videos.map((file) => file.name), ["walk.mp4"]);
-    assert.deepEqual(sorted.documents.map((file) => file.name), ["protocol.pdf"]);
-    assert.equal(sorted.rejected.length, 0);
+  it("rejects a damaged archive, a fake zip extension, a zip bomb, and too many entries", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-zip-"));
+    try {
+      const damaged = path.join(dir, "damaged.zip");
+      await writeFile(damaged, Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]));
+      const damagedResult = await extractArchive(damaged, dir, limits);
+      assert.equal(damagedResult[0]?.message, "The archive is damaged.");
+
+      const zeros = new Uint8Array(200_000);
+      const bomb = zipSync({ "bomb.mp4": zeros }, { level: 9 });
+      const bombPath = path.join(dir, "bomb.zip");
+      await writeFile(bombPath, bomb);
+      const bombDir = path.join(dir, "bomb");
+      await (await import("node:fs/promises")).mkdir(bombDir);
+      const bombResult = await extractArchive(bombPath, bombDir, { ...limits, maxCompressionRatio: 20 });
+      assert.equal(bombResult[0]?.message, "Archive entry expands too far for its compressed size.");
+      assert.equal(await directoryHasPayload(bombDir), false);
+
+      const crowded = zipSync({
+        "one.mp4": new Uint8Array([1]),
+        "two.mp4": new Uint8Array([2]),
+      });
+      const crowdedPath = path.join(dir, "crowded.zip");
+      await writeFile(crowdedPath, crowded);
+      const crowdedDir = path.join(dir, "crowded");
+      await (await import("node:fs/promises")).mkdir(crowdedDir);
+      const crowdedResult = await extractArchive(crowdedPath, crowdedDir, { ...limits, maxArchiveEntries: 1 });
+      assert.equal(crowdedResult[0]?.message, "The archive has too many files.");
+      assert.equal(await directoryHasPayload(crowdedDir), false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
-  it("reports a zip that cannot be opened", async () => {
-    const sorted = await sortUploadBytes([{ name: "bad.zip", bytes: new Uint8Array([1, 2, 3, 4]) }]);
-    assert.equal(sorted.videos.length, 0);
-    assert.equal(sorted.rejected[0]?.reason, "The ZIP could not be opened.");
+  it("opens a zip nested inside a zip", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-nested-"));
+    try {
+      const inner = zipSync({ "inside.mp4": new Uint8Array([7, 7]) });
+      const outer = zipSync({ "more.zip": inner, "walk.mp4": new Uint8Array([1, 1]) });
+      const zipPath = path.join(dir, "outer.zip");
+      const dest = path.join(dir, "extract");
+      await writeFile(zipPath, outer);
+      await (await import("node:fs/promises")).mkdir(dest);
+      const results = await extractArchive(zipPath, dest, limits);
+      const stored = results.filter((entry) => entry.path).map((entry) => entry.name).sort();
+      assert.deepEqual(stored, ["inside.mp4", "walk.mp4"]);
+      for (const entry of results.filter((item) => item.path)) {
+        assert.equal(path.relative(dest, entry.path ?? "").startsWith(".."), false);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
-  it("drops parent path segments from zip entries", () => {
-    assert.equal(safeArchivePath("../secret.pdf"), "secret.pdf");
-    assert.equal(safeArchivePath("__MACOSX/._walk.mp4"), null);
-    assert.equal(safeArchivePath("session/front.avi"), "session/front.avi");
+  it("names path, symlink, and encryption problems directly", () => {
+    assert.equal(archiveEntryProblem("../secret.mp4"), "Archive entry tries to leave the submission directory.");
+    assert.equal(archiveEntryProblem("/etc/passwd.mp4"), "Archive entry has an absolute path.");
+    assert.equal(archiveEntryProblem("session/front.avi"), null);
+    assert.equal(compressionProblem(10, 5000, 100), "Archive entry expands too far for its compressed size.");
+    assert.equal(compressionProblem(100, 100, 100), null);
+    assert.equal(archiveFlagsProblem({ encrypted: true, unixMode: 0 }), "Archive entry is encrypted.");
+    assert.equal(archiveFlagsProblem({ encrypted: false, unixMode: 0o120000 }), "Archive entry is a symbolic link.");
   });
 });

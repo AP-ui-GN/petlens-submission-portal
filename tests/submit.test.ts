@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { connectionCheck, isSavedSubmission, NOT_CONNECTED_MESSAGE, PROTECTED_TABS, SUBMISSION_TAB } from "../src/server/google/config";
 import { submitResearchData } from "../src/server/google/submit";
@@ -47,8 +50,12 @@ describe("google submit path", () => {
         assert.equal(body?.includes("password"), false);
         return json({ access_token: "token" });
       }
+      if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) return json({ files: [] });
       if (url === "https://www.googleapis.com/drive/v3/files") return json({ id: "folder1" });
-      if (url.includes("/upload/drive/")) return json({ id: `file-${calls.length}` });
+      if (url.includes("uploadType=resumable")) {
+        return new Response("{}", { status: 200, headers: { location: "https://upload.example/session" } });
+      }
+      if (url === "https://upload.example/session") return json({ id: "file1" });
       if (url.includes("?fields=sheets.properties.title")) {
         return json({ sheets: [{ properties: { title: "OWNER DATA" } }, { properties: { title: "DOG DATA" } }] });
       }
@@ -62,6 +69,9 @@ describe("google submit path", () => {
       throw new Error(`Unexpected ${url}`);
     };
 
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-submit-"));
+    const filePath = path.join(dir, "walk.mp4");
+    await writeFile(filePath, Buffer.from([1, 2]));
     const saved = await submitResearchData({
       config,
       record: {
@@ -72,12 +82,13 @@ describe("google submit path", () => {
         researchDetails: "",
         notes: "Week 12",
       },
-      videos: [{ name: "walk.mp4", type: "video/mp4", bytes: new Uint8Array([1, 2]) }],
+      videos: [{ name: "walk.mp4", type: "video/mp4", path: filePath }],
       documents: [],
       fetchImpl,
       now: new Date("2026-03-18T00:00:00.000Z"),
       submissionId: "SUB-TEST",
     });
+    await rm(dir, { recursive: true, force: true });
 
     assert.equal(saved.submissionId, "SUB-TEST");
     assert.equal(saved.folderId, "folder1");
@@ -92,11 +103,18 @@ describe("google submit path", () => {
   });
 
   it("does not return an id when the sheet append fails", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-submit-"));
+    const filePath = path.join(dir, "walk.mp4");
+    await writeFile(filePath, Buffer.from([1]));
     const fetchImpl: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes("oauth2.googleapis.com/token")) return json({ access_token: "token" });
+      if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) return json({ files: [] });
       if (url === "https://www.googleapis.com/drive/v3/files") return json({ id: "folder1" });
-      if (url.includes("/upload/drive/")) return json({ id: "file1" });
+      if (url.includes("uploadType=resumable")) {
+        return new Response("{}", { status: 200, headers: { location: "https://upload.example/session" } });
+      }
+      if (url === "https://upload.example/session") return json({ id: "file1" });
       if (url.includes("fields=sheets.properties.title")) return json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
       if (url.includes("A1")) return json({ values: [["ID"]] });
       return new Response("no", { status: 500 });
@@ -113,13 +131,14 @@ describe("google submit path", () => {
             researchDetails: "",
             notes: "",
           },
-          videos: [{ name: "walk.mp4", type: "video/mp4", bytes: new Uint8Array([1]) }],
+          videos: [{ name: "walk.mp4", type: "video/mp4", path: filePath }],
           documents: [],
           fetchImpl,
           submissionId: "SUB-FAIL",
         }),
       /not record|not saved|not confirm/i,
     );
+    await rm(dir, { recursive: true, force: true });
   });
 });
 
