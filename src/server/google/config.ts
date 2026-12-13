@@ -9,7 +9,7 @@ export const SUBMISSION_TAB = "SUBMISSIONS";
 /** Existing workbook tabs. The portal never writes these. VIDEO INVENTORY is a managed mirror tab. */
 export const PROTECTED_TABS = ["OWNER DATA", "DOG DATA", "CONSENT", "RESPONSES", "BATCH SUBMISSIONS"] as const;
 
-export const INVENTORY_TABS = ["VIDEO INVENTORY", "DOCUMENT INVENTORY", "DOG ENTRIES", "ARCHIVE INVENTORY"] as const;
+export const INVENTORY_TABS = ["VIDEO INVENTORY", "DOCUMENT INVENTORY", "DOG INVENTORY", "DOG ENTRIES", "ARCHIVE INVENTORY"] as const;
 
 export const SHEET_COLUMNS = [
   "ID",

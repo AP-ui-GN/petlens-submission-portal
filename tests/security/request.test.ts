@@ -15,6 +15,15 @@ describe("request security", () => {
     assert.equal(originAllowed(same), true);
     const foreign = new Request("http://localhost/api/submissions", { method: "POST", headers: { origin: "https://evil.example", host: "localhost" } });
     assert.equal(originAllowed(foreign), false);
+    const forged = new Request("http://localhost/api/submissions", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "localhost", "x-forwarded-host": "evil.example" },
+    });
+    delete process.env.PETLENS_TRUST_PROXY;
+    assert.equal(originAllowed(forged), false);
+    process.env.PETLENS_TRUST_PROXY = "1";
+    assert.equal(originAllowed(forged), true);
+    delete process.env.PETLENS_TRUST_PROXY;
     const get = new Request("http://localhost/api/health");
     assert.equal(originAllowed(get), true);
     const forwarded = new Request("http://localhost/api/uploads", { headers: { "x-forwarded-for": "203.0.113.5" } });

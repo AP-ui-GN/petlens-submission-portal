@@ -30,6 +30,25 @@ export async function claimJobs(limit = 5) {
   }));
 }
 
+export async function recoverStuckJobs(olderThanMs = 15 * 60 * 1000) {
+  await getPool().query(
+    `UPDATE jobs
+     SET status = 'queued', locked_at = NULL
+     WHERE status = 'running' AND locked_at < now() - ($1 || ' milliseconds')::interval`,
+    [String(olderThanMs)],
+  );
+}
+
+export async function requeueFailedJob(id: number) {
+  const result = await getPool().query(
+    `UPDATE jobs SET status = 'queued', run_after = now(), locked_at = NULL, last_error = NULL
+     WHERE id = $1 AND status = 'failed'
+     RETURNING id`,
+    [id],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
 export async function finishJob(id: number, error?: string) {
   if (!error) {
     await getPool().query("UPDATE jobs SET status = 'succeeded', finished_at = now(), last_error = NULL WHERE id = $1", [id]);

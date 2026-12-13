@@ -1,6 +1,6 @@
-import { INVENTORY_TABS, type GoogleConfig } from "@/server/google/config";
+import { INVENTORY_TABS, SUBMISSION_TAB, type GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
-import { assertManagedTab } from "@/server/google/submit";
+import { assertManagedTab, submissionRow, upsertSubmissionRow } from "@/server/google/submit";
 import { googleJson } from "@/server/google/http";
 import { getPool } from "@/server/db/pool";
 
@@ -21,8 +21,10 @@ export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof 
     }
     await replaceTab(token, config.sheetId, "VIDEO INVENTORY", await videoRows(), fetchImpl);
     await replaceTab(token, config.sheetId, "DOCUMENT INVENTORY", await documentRows(), fetchImpl);
+    await replaceTab(token, config.sheetId, "DOG INVENTORY", await dogInventoryRows(), fetchImpl);
     await replaceTab(token, config.sheetId, "DOG ENTRIES", await dogRows(), fetchImpl);
     await replaceTab(token, config.sheetId, "ARCHIVE INVENTORY", await archiveRows(), fetchImpl);
+    await syncSubmissionMirror(token, config.sheetId, fetchImpl);
     await getPool().query(
       `UPDATE sheet_sync_state SET status = 'synced', synced_version = desired_version, last_synced_at = now(), last_error = NULL
        WHERE status <> 'synced'`,
@@ -42,12 +44,21 @@ async function sheetTitles(token: string, sheetId: string, fetchImpl: typeof fet
 }
 
 async function replaceTab(token: string, sheetId: string, tab: string, rows: string[][], fetchImpl: typeof fetch) {
+  assertManagedTab(tab);
+  const values = rows.length > 0 ? rows : [[""]];
   await googleJson(
     fetchImpl,
     `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A1`)}?valueInputOption=RAW`,
     token,
-    { values: rows.length > 0 ? rows : [[""]] },
+    { values },
     "PUT",
+  );
+  const clearStart = values.length + 1;
+  await googleJson(
+    fetchImpl,
+    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${clearStart}:Z${clearStart + 500}`)}:clear`,
+    token,
+    {},
   );
 }
 
@@ -82,6 +93,72 @@ async function documentRows() {
      ORDER BY d.id`,
   );
   return [["Document ID", "Submission ID", "Original filename"], ...result.rows.map((row) => [row.public_id, row.submission_public_id, row.original_filename ?? ""])];
+}
+
+async function dogInventoryRows() {
+  const result = await getPool().query<{ public_id: string; status: string; confirmed_breed: string | null; entries: string }>(
+    `SELECT dogs.public_id, dogs.status, dogs.confirmed_breed, COUNT(de.id)::text AS entries
+     FROM dogs
+     LEFT JOIN dog_entries de ON de.dog_id = dogs.id
+     GROUP BY dogs.id
+     ORDER BY dogs.id`,
+  );
+  return [
+    ["Dog ID", "Status", "Confirmed breed", "Entry count"],
+    ...result.rows.map((row) => [row.public_id, row.status, row.confirmed_breed ?? "", row.entries]),
+  ];
+}
+
+async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: typeof fetch) {
+  assertManagedTab(SUBMISSION_TAB);
+  const result = await getPool().query<{
+    public_id: string;
+    full_name: string;
+    email: string;
+    organization: string;
+    field_of_research: string;
+    research_details: string;
+    notes: string;
+    created_at: Date;
+    intake_status: string;
+    videos: string;
+    documents: string;
+    folder_id: string | null;
+  }>(
+    `SELECT s.public_id, r.full_name, r.email::text AS email, o.name AS organization, s.field_of_research, s.research_details, s.notes,
+            s.created_at, s.intake_status,
+            (SELECT COUNT(*) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL)::text AS videos,
+            (SELECT COUNT(*) FROM documents d WHERE d.submission_id = s.id AND d.deleted_at IS NULL)::text AS documents,
+            (SELECT provider_container_id FROM storage_containers c WHERE c.submission_id = s.id AND c.kind = 'root') AS folder_id
+     FROM submissions s
+     JOIN researchers r ON r.id = s.researcher_id
+     JOIN organizations o ON o.id = s.organization_id
+     ORDER BY s.id`,
+  );
+  for (const row of result.rows) {
+    await upsertSubmissionRow(
+      token,
+      sheetId,
+      submissionRow({
+        submissionId: row.public_id,
+        record: {
+          fullName: row.full_name,
+          email: row.email,
+          organizationName: row.organization,
+          fieldOfResearch: row.field_of_research,
+          researchDetails: row.research_details,
+          notes: row.notes,
+        },
+        videoCount: Number(row.videos),
+        documentCount: Number(row.documents),
+        folderId: row.folder_id ?? "",
+        fileIds: [],
+        date: new Date(row.created_at).toISOString(),
+        status: row.intake_status === "finalized" ? "Received" : "Partial",
+      }),
+      fetchImpl,
+    );
+  }
 }
 
 async function dogRows() {

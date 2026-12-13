@@ -6,7 +6,8 @@ import { readGoogleConfig } from "@/server/google/config";
 import { syncInventoryTabs } from "@/server/google/sheets-mirror";
 import { getPool } from "@/server/db/pool";
 import { purgeExpiredSessions } from "@/server/uploads/sessions";
-import { claimJobs, finishJob } from "@/server/jobs/queue";
+import { claimJobs, finishJob, recoverStuckJobs } from "@/server/jobs/queue";
+import { log } from "@/server/log";
 
 type Claimed = { id: number; kind: string; payload: Record<string, unknown> };
 
@@ -99,7 +100,18 @@ function commandVersion(command: string) {
 }
 
 export async function workerOnce() {
+  await recoverStuckJobs();
   const jobs = await claimJobs(5);
   for (const job of jobs) await runClaimedJob(job);
   return jobs.length;
+}
+
+export async function workerLoop(input?: { once?: boolean; sleepMs?: number; signal?: AbortSignal }) {
+  const sleepMs = input?.sleepMs ?? 2000;
+  while (!input?.signal?.aborted) {
+    const count = await workerOnce();
+    log("info", "worker.batch", { count });
+    if (input?.once) return;
+    await new Promise((resolve) => setTimeout(resolve, sleepMs));
+  }
 }

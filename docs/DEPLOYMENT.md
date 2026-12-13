@@ -19,4 +19,8 @@ PostgreSQL is the application database (`DATABASE_URL`). Run `npm run db:migrate
 - It does not move files into Approved, Rejected, or Testing folders.
 - It does not create researcher accounts.
 
-Run `npm run build` and `npm start` only after the environment variables above are present on the host. Do not commit a `.env` file.
+Run two processes against the same external database. The web process is `npm run build` then `npm start`. The worker is `npm run worker` from a source checkout. The standalone image from `Dockerfile` serves the web process only. Docker is not installed in the workspace where this was written, so that image has not been built. Do not commit a `.env` file.
+
+`/api/health` answers when the process is up. `/api/health/ready` also checks the database, the production environment variables, and Google configuration. Ready stays failed until Google is configured.
+
+Shutting the worker down with SIGTERM stops the loop after the current batch. A job left `running` returns to the queue after 15 minutes. See `docs/BACKUP.md` for dump and restore. A restore was not executed here. A hosting provider has not been chosen.

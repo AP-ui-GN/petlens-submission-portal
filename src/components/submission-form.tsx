@@ -527,6 +527,9 @@ export function SubmissionForm() {
             </div>
             <div className="border border-line bg-surface px-4 py-4">
               <h2 className="text-sm font-semibold text-navy">Summary</h2>
+              <p className="mt-2 text-sm leading-6 text-muted">
+                Usage permission codes have not been supplied yet. Leaving them blank does not grant dataset access.
+              </p>
               <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                 <SummaryItem label="Name" value={researcher.fullName} />
                 <SummaryItem label="Email" value={researcher.email} />
