@@ -46,17 +46,20 @@ describe("drive folder placement", () => {
 });
 
 describe("drive upload", () => {
-  it("streams a file from disk and does not upload again when Drive already has that name", async () => {
+  it("streams a file from disk and stores a second file when the same original name is sent again", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "petlens-drive-"));
     const filePath = path.join(dir, "walk.mp4");
     const payload = Buffer.from("abc".repeat(1000));
     await writeFile(filePath, payload);
     const puts: Uint8Array[] = [];
+    let storedName = "";
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
+      const body = typeof init?.body === "string" ? init.body : "";
       if (url === "https://www.googleapis.com/drive/v3/files" && init?.method === "POST") return json({ id: "session-folder" });
       if (url.includes("/drive/v3/files?") && init?.method !== "POST") return json({ files: [] });
       if (url.includes("uploadType=resumable")) {
+        storedName = JSON.parse(body).name as string;
         return new Response("{}", { status: 200, headers: { location: "https://upload.example/session" } });
       }
       if (url === "https://upload.example/session") {
@@ -71,21 +74,28 @@ describe("drive upload", () => {
       assert.equal(Buffer.compare(Buffer.from(puts[0] ?? []), payload), 0);
 
       let putAgain = false;
+      let secondName = "";
       const retryFetch: typeof fetch = async (input, init) => {
         const url = String(input);
-        if (url.includes("uploadType=resumable") || url === "https://upload.example/session") {
-          putAgain = true;
-          return json({ id: "duplicate" });
+        const body = typeof init?.body === "string" ? init.body : "";
+        if (url.includes("uploadType=resumable")) {
+          secondName = JSON.parse(body).name as string;
+          return new Response("{}", { status: 200, headers: { location: "https://upload.example/session-2" } });
         }
-        if (url.includes("mimeType!")) {
-          return json({ files: [{ id: "file-new", name: "walk.mp4" }] });
+        if (url === "https://upload.example/session-2") {
+          putAgain = true;
+          return json({ id: "file-second" });
         }
         if (url.includes("/drive/v3/files?")) return json({ files: [{ id: "session-folder", name: "session" }] });
+        if (url === "https://www.googleapis.com/drive/v3/files" && init?.method === "POST") return json({ id: "session-folder" });
         throw new Error(`Unexpected retry ${init?.method ?? "GET"} ${url}`);
       };
       const again = await storeDriveFile("token", "folder", "session/walk.mp4", filePath, "video/mp4", retryFetch);
-      assert.equal(again, "file-new");
-      assert.equal(putAgain, false);
+      assert.equal(again, "file-second");
+      assert.equal(putAgain, true);
+      assert.notEqual(secondName, storedName);
+      assert.match(secondName, /walk\.mp4$/);
+      assert.match(storedName, /walk\.mp4$/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

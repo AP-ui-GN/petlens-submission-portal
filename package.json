@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "db:migrate": "tsx src/server/db/migrate.ts",
+    "worker": "tsx src/server/worker.ts",
+    "test": "DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/petlens_test node --import tsx --test --test-concurrency=1 tests/*.test.ts tests/*/*.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-label": "^2.1.8",
@@ -18,16 +20,18 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.90.0",
     "next": "16.5.1",
+    "pg": "^8.23.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwind-merge": "^3.4.0",
     "yauzl": "^3.4.0",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/busboy": "^1.5.5",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/yauzl": "^3.4.0",

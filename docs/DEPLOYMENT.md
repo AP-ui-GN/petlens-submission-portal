@@ -1,13 +1,14 @@
 # Deployment
 
-This environment does not have the petlens.app@gmail.com Google credentials, a PostgreSQL server, or a production host. Nothing here has been deployed.
+PostgreSQL is the application database (`DATABASE_URL`). Run `npm run db:migrate` before `npm start`. The container skeleton is `Dockerfile` (`output: standalone`) and expects `ffmpeg` for technical metadata. This repository still has no petlens.app@gmail.com credentials and has not been deployed. Live Drive, live Sheets, and a production host are not verified here. See `docs/IMPLEMENTATION_STATUS.md`.
 
 ## What has to be set before a real deployment
 
 - `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REFRESH_TOKEN` for petlens.app@gmail.com. These stay on the server. Do not prefix them with `NEXT_PUBLIC_`.
 - `GOOGLE_SHEET_ID` for the existing spreadsheet `Data - PETLENS FORM`.
 - The Drive folders `Petlens Dataset` and `01 - Incoming Videos` must already exist. The app does not create them.
-- `PETLENS_DB_PATH` if the SQLite file should live somewhere other than `data/petlens.sqlite`. The running store is SQLite through Node's built-in `node:sqlite`. PostgreSQL is the preferred production database and is not wired up, because no PostgreSQL server is available here.
+- `DATABASE_URL` for PostgreSQL. `PETLENS_DATA_KEY` (64 hex characters) is required when `PETLENS_ENV=production`.
+- `GOOGLE_INCOMING_FOLDER_ID` for the existing `01 - Incoming Videos` folder. When it is unset, the app looks that folder up by name and still refuses to create it.
 - Upload limits in `.env.example`.
 - HTTPS in front of the Node server. This repository does not terminate TLS by itself.
 

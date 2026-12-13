@@ -1,13 +1,25 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
-import { Readable } from "node:stream";
 import { randomBytes } from "node:crypto";
-import {
-  PROTECTED_TABS,
-  SHEET_COLUMNS,
-  SUBMISSION_TAB,
-  type GoogleConfig,
-} from "@/server/google/config";
+import { PROTECTED_TABS, SHEET_COLUMNS, SUBMISSION_TAB, type GoogleConfig } from "@/server/google/config";
+import { requestAccessToken } from "@/server/google/auth";
+import { SubmissionNotSaved } from "@/server/google/errors";
+import { googleJson } from "@/server/google/http";
+import { createSubmissionFolder, storeDriveFile } from "@/server/storage/adapters/google-drive";
+
+export { SubmissionNotSaved } from "@/server/google/errors";
+export { requestAccessToken } from "@/server/google/auth";
+export {
+  DATASET_FOLDER_NAME,
+  INCOMING_VIDEOS_FOLDER_NAME,
+  createDriveFolder,
+  createSubmissionFolder,
+  deleteDriveFile,
+  ensureSubmissionTree,
+  findIncomingVideosFolder,
+  findSubmissionFolder,
+  listStoredFiles,
+  storeDriveFile,
+  submissionByteTotal,
+} from "@/server/storage/adapters/google-drive";
 
 export type ResearchRecord = {
   fullName: string;
@@ -23,15 +35,6 @@ export type DiskUpload = {
   type: string;
   path: string;
 };
-
-export class SubmissionNotSaved extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SubmissionNotSaved";
-  }
-}
-
-type DriveFile = { id: string; name: string; mimeType?: string; size?: string };
 
 export function createSubmissionId() {
   return `SUB-${randomBytes(6).toString("hex").toUpperCase()}`;
@@ -103,180 +106,8 @@ export async function submitResearchData(input: {
   return { submissionId, folderId, fileIds };
 }
 
-export async function requestAccessToken(config: GoogleConfig, fetchImpl: typeof fetch) {
-  const body = new URLSearchParams({
-    client_id: config.clientId,
-    client_secret: config.clientSecret,
-    refresh_token: config.refreshToken,
-    grant_type: "refresh_token",
-  });
-  const response = await fetchImpl("https://oauth2.googleapis.com/token", {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body,
-  });
-  const payload = (await response.json().catch(() => null)) as { access_token?: string } | null;
-  if (!response.ok || !payload?.access_token) {
-    throw new SubmissionNotSaved("Google did not grant access. Nothing was saved.");
-  }
-  return payload.access_token;
-}
-
-export const DATASET_FOLDER_NAME = "Petlens Dataset";
-export const INCOMING_VIDEOS_FOLDER_NAME = "01 - Incoming Videos";
-
-export async function findIncomingVideosFolder(token: string, fetchImpl: typeof fetch) {
-  const datasets = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(DATASET_FOLDER_NAME)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  const dataset = datasets[0];
-  if (!dataset) {
-    throw new SubmissionNotSaved("The Drive folder Petlens Dataset could not be found. Nothing was saved.");
-  }
-  const incoming = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(INCOMING_VIDEOS_FOLDER_NAME)}' and '${dataset.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  if (!incoming[0]) {
-    throw new SubmissionNotSaved("The Drive folder 01 - Incoming Videos could not be found in Petlens Dataset. Nothing was saved.");
-  }
-  return incoming[0].id;
-}
-
-export async function createSubmissionFolder(token: string, submissionId: string, fetchImpl: typeof fetch) {
-  const parentId = await findIncomingVideosFolder(token, fetchImpl);
-  const existing = await findChildFolder(token, parentId, submissionId, fetchImpl);
-  if (existing) return existing;
-  return createDriveFolder(token, submissionId, fetchImpl, parentId);
-}
-
-export async function createDriveFolder(token: string, name: string, fetchImpl: typeof fetch, parentId?: string) {
-  const response = await fetchImpl("https://www.googleapis.com/drive/v3/files", {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({
-      name,
-      mimeType: "application/vnd.google-apps.folder",
-      ...(parentId ? { parents: [parentId] } : {}),
-    }),
-  });
-  const payload = (await response.json().catch(() => null)) as { id?: string } | null;
-  if (!response.ok || !payload?.id) {
-    throw new SubmissionNotSaved("Drive did not create a folder. Nothing was saved.");
-  }
-  return payload.id;
-}
-
-export async function findSubmissionFolder(token: string, submissionId: string, fetchImpl: typeof fetch) {
-  const parentId = await findIncomingVideosFolder(token, fetchImpl);
-  return findChildFolder(token, parentId, submissionId, fetchImpl);
-}
-
-export async function storeDriveFile(
-  token: string,
-  submissionFolderId: string,
-  relativeName: string,
-  diskPath: string,
-  mime: string,
-  fetchImpl: typeof fetch,
-) {
-  const parts = relativeName.split("/").filter((part) => part.length > 0);
-  const fileName = parts.pop();
-  if (!fileName) throw new SubmissionNotSaved("The file name is missing. Nothing was saved.");
-  let parentId = submissionFolderId;
-  for (const part of parts) {
-    parentId = await ensureFolder(token, parentId, part, fetchImpl);
-  }
-  const existing = await findChildFile(token, parentId, fileName, fetchImpl);
-  if (existing) return existing;
-  return uploadFromDisk(token, parentId, fileName, diskPath, mime, fetchImpl);
-}
-
-async function ensureFolder(token: string, parentId: string, name: string, fetchImpl: typeof fetch) {
-  const existing = await findChildFolder(token, parentId, name, fetchImpl);
-  if (existing) return existing;
-  return createDriveFolder(token, name, fetchImpl, parentId);
-}
-
-async function findChildFolder(token: string, parentId: string, name: string, fetchImpl: typeof fetch) {
-  const files = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(name)}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  return files[0]?.id ?? null;
-}
-
-async function findChildFile(token: string, parentId: string, name: string, fetchImpl: typeof fetch) {
-  const files = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(name)}' and '${parentId}' in parents and mimeType!='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  return files[0]?.id ?? null;
-}
-
-export async function submissionByteTotal(token: string, folderId: string, fetchImpl: typeof fetch) {
-  const files = await listStoredFiles(token, folderId, fetchImpl);
-  return files.reduce((sum, file) => sum + Number(file.size ?? 0), 0);
-}
-
-export async function listStoredFiles(token: string, folderId: string, fetchImpl: typeof fetch): Promise<DriveFile[]> {
-  const children = await queryDrive(token, `'${folderId}' in parents and trashed=false`, fetchImpl);
-  const files: DriveFile[] = [];
-  for (const child of children) {
-    if (child.mimeType === "application/vnd.google-apps.folder") {
-      files.push(...(await listStoredFiles(token, child.id, fetchImpl)));
-    } else {
-      files.push(child);
-    }
-  }
-  return files;
-}
-
-export async function deleteDriveFile(token: string, fileId: string, fetchImpl: typeof fetch) {
-  const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
-    method: "DELETE",
-    headers: { authorization: `Bearer ${token}` },
-  });
-  if (!response.ok) throw new SubmissionNotSaved("Drive did not remove the empty submission folder.");
-}
-
-async function uploadFromDisk(token: string, parentId: string, name: string, diskPath: string, mime: string, fetchImpl: typeof fetch) {
-  const size = (await stat(diskPath)).size;
-  const started = await fetchImpl("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-      "x-upload-content-type": mime,
-      "x-upload-content-length": String(size),
-    },
-    body: JSON.stringify({ name, parents: [parentId] }),
-  });
-  const location = started.headers.get("location");
-  if (!started.ok || !location) {
-    throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
-  }
-  // One PUT of the whole stream. An interrupted transfer is not resumed; Retry starts a new upload.
-  const body = Readable.toWeb(createReadStream(diskPath, { highWaterMark: 64 * 1024 })) as ReadableStream;
-  const uploaded = await fetchImpl(location, {
-    method: "PUT",
-    headers: { "content-length": String(size), "content-type": mime },
-    body,
-    duplex: "half",
-  } as RequestInit);
-  const payload = (await uploaded.json().catch(() => null)) as { id?: string } | null;
-  if (!uploaded.ok || !payload?.id) {
-    throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
-  }
-  return payload.id;
-}
-
 export async function upsertSubmissionRow(token: string, sheetId: string, row: string[], fetchImpl: typeof fetch) {
+  assertManagedTab(SUBMISSION_TAB);
   const spreadsheet = await googleJson<{ sheets?: { properties?: { title?: string } }[] }>(
     fetchImpl,
     `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}?fields=sheets.properties.title`,
@@ -293,9 +124,7 @@ export async function upsertSubmissionRow(token: string, sheetId: string, row: s
     `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${SUBMISSION_TAB}!A1:L1`)}`,
     token,
   );
-  if ((headerRead.values?.[0] ?? []).length === 0) {
-    await appendValues(fetchImpl, token, sheetId, [...SHEET_COLUMNS]);
-  }
+  if ((headerRead.values?.[0] ?? []).length === 0) await appendValues(fetchImpl, token, sheetId, [...SHEET_COLUMNS]);
   const idColumn = await googleJson<{ values?: string[][] }>(
     fetchImpl,
     `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${SUBMISSION_TAB}!A:A`)}`,
@@ -316,6 +145,12 @@ export async function upsertSubmissionRow(token: string, sheetId: string, row: s
   await appendValues(fetchImpl, token, sheetId, row);
 }
 
+export function assertManagedTab(title: string) {
+  if ((PROTECTED_TABS as readonly string[]).includes(title)) {
+    throw new SubmissionNotSaved(`The sheet tab ${title} is not written by this portal.`);
+  }
+}
+
 async function appendValues(fetchImpl: typeof fetch, token: string, sheetId: string, row: string[]) {
   const range = encodeURIComponent(`${SUBMISSION_TAB}!A:L`);
   await googleJson(
@@ -324,33 +159,4 @@ async function appendValues(fetchImpl: typeof fetch, token: string, sheetId: str
     token,
     { values: [row] },
   );
-}
-
-async function queryDrive(token: string, query: string, fetchImpl: typeof fetch) {
-  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,size)&pageSize=1000`;
-  const payload = await googleJson<{ files?: DriveFile[] }>(fetchImpl, url, token);
-  return payload.files ?? [];
-}
-
-function escapeDriveQuery(value: string) {
-  return value.replaceAll("\\", "\\\\").replaceAll("'", "\\'");
-}
-
-async function googleJson<T>(fetchImpl: typeof fetch, url: string, token: string, body?: unknown, method?: "POST" | "PUT"): Promise<T> {
-  const response = await fetchImpl(url, {
-    method: method ?? (body === undefined ? "GET" : "POST"),
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const payload = (await response.json().catch(() => null)) as T | null;
-  if (!response.ok || payload === null) {
-    const message = url.includes("sheets.googleapis.com")
-      ? "Google Sheets did not record the submission. Nothing was confirmed."
-      : "Google Drive did not accept the request. Nothing was saved.";
-    throw new SubmissionNotSaved(message);
-  }
-  return payload;
 }

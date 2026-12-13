@@ -6,14 +6,10 @@ export const SPREADSHEET_NAME = "Data - PETLENS FORM";
 /** New rows are appended here. Existing form tabs are never cleared or replaced. */
 export const SUBMISSION_TAB = "SUBMISSIONS";
 
-export const PROTECTED_TABS = [
-  "OWNER DATA",
-  "DOG DATA",
-  "CONSENT",
-  "RESPONSES",
-  "BATCH SUBMISSIONS",
-  "VIDEO INVENTORY",
-] as const;
+/** Existing workbook tabs. The portal never writes these. VIDEO INVENTORY is a managed mirror tab. */
+export const PROTECTED_TABS = ["OWNER DATA", "DOG DATA", "CONSENT", "RESPONSES", "BATCH SUBMISSIONS"] as const;
+
+export const INVENTORY_TABS = ["VIDEO INVENTORY", "DOCUMENT INVENTORY", "DOG ENTRIES", "ARCHIVE INVENTORY"] as const;
 
 export const SHEET_COLUMNS = [
   "ID",
@@ -59,7 +55,15 @@ export type StoredFileResult = {
 
 export type SubmitResponse =
   | { ok: true; saved: false; connected: true }
-  | { ok: true; saved: false; connected: true; submissionId: string }
+  | {
+    ok: true;
+    saved: false;
+    connected: true;
+    submissionId: string;
+    uploadToken?: string | null;
+    alreadyExisted?: boolean;
+    files?: StoredFileResult[];
+  }
   | { ok: true; saved: false; connected: true; submissionId: string; files: StoredFileResult[] }
   | { ok: true; saved: true; connected: true; submissionId: string; partial: boolean; syncPending: boolean }
   | { ok: false; saved: false; connected: false; message: string }

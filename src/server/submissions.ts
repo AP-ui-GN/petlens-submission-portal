@@ -1,35 +1,23 @@
-import { randomBytes } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
-import { getDatabase } from "@/server/db";
+import { getPool } from "@/server/db/pool";
+import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { classifyDatasetFile, fileExtension, mimeTypeFor } from "@/lib/research-files";
 import type { UploadLimits } from "@/lib/limits";
 import type { FileOutcome } from "@/lib/upload-session";
 import type { GoogleConfig } from "@/server/google/config";
-import type { ResearchRecord } from "@/server/google/submit";
-import {
-  createSubmissionFolder,
-  createSubmissionId,
-  deleteDriveFile,
-  findSubmissionFolder,
-  listStoredFiles,
-  requestAccessToken,
-  storeDriveFile,
-  submissionByteTotal,
-  submissionRow,
-  SubmissionNotSaved,
-  upsertSubmissionRow,
-} from "@/server/google/submit";
+import { requestAccessToken } from "@/server/google/auth";
+import { SubmissionNotSaved } from "@/server/google/errors";
+import { findSubmissionFolder, storeDriveFile } from "@/server/storage/adapters/google-drive";
+import { authorizeSubmission, prepareDriveTree } from "@/server/services/submissions";
+import { recordChunk, reserveUpload } from "@/server/uploads/sessions";
 import { extractArchive, fileStartsWithZipMagic } from "@/server/uploads/extract-zip";
 import { receiveSingleFile } from "@/server/uploads/incoming";
 import { withTempDir } from "@/server/uploads/temp";
 
-export async function openSubmission(input: { config: GoogleConfig; fetchImpl?: typeof fetch }) {
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const token = await requestAccessToken(input.config, fetchImpl);
-  const submissionId = createSubmissionId();
-  const folderId = await createSubmissionFolder(token, submissionId, fetchImpl);
-  return { submissionId, folderId };
+export async function openSubmission(input: { config: GoogleConfig; submissionId: string; fetchImpl?: typeof fetch }) {
+  const tree = await prepareDriveTree(input.config, input.submissionId, input.fetchImpl ?? fetch);
+  return { submissionId: input.submissionId, folderId: tree.rootId };
 }
 
 export async function uploadOneFile(input: {
@@ -44,7 +32,8 @@ export async function uploadOneFile(input: {
     const submissionId = received.fields.submissionId?.trim() ?? "";
     if (!received.file) return { submissionId, files: [{ name: "file", ok: false, message: "The upload did not include a file." }] };
     const uploaded = received.file;
-    if (!/^SUB-[A-F0-9]{12}$/.test(submissionId)) {
+    const access = await authorizeSubmission(submissionId, received.fields.uploadToken ?? "");
+    if (!isSubmissionPublicId(submissionId) || !access) {
       return { submissionId, files: [{ name: uploaded.name, ok: false, message: "The submission id is missing." }] };
     }
     if (uploaded.truncated) {
@@ -55,21 +44,40 @@ export async function uploadOneFile(input: {
       return { submissionId, files: [{ name: uploaded.name, ok: false, message: "This file is larger than the upload limit." }] };
     }
     const token = await requestAccessToken(input.config, fetchImpl);
-    const folderId = await findSubmissionFolder(token, submissionId, fetchImpl);
+    const usage = await getPool().query<{ stored_bytes: string; reserved_bytes: string }>(
+      "SELECT stored_bytes, reserved_bytes FROM submissions WHERE id = $1",
+      [access.id],
+    );
+    const used = Number(usage.rows[0]?.stored_bytes ?? 0) + Number(usage.rows[0]?.reserved_bytes ?? 0);
+    const containers = await containerMap(access.id);
+    const folderId = containers.root ?? (await findSubmissionFolder(token, submissionId, fetchImpl));
     if (!folderId) throw new SubmissionNotSaved("The submission folder is missing. Nothing was saved.");
-    const used = await submissionByteTotal(token, folderId, fetchImpl);
     if (used + size > input.limits.maxSubmissionBytes) {
       return { submissionId, files: [{ name: uploaded.name, ok: false, message: "This file would make the submission larger than the upload limit." }] };
     }
     if ((await fileStartsWithZipMagic(uploaded.path)) || fileExtension(uploaded.name) === ".zip") {
-      return { submissionId, files: await storeArchive(token, folderId, uploaded.path, uploaded.name, input.limits, used, fetchImpl) };
+      return {
+        submissionId,
+        files: await storeArchive(token, containers.dataset ?? folderId, containers.videos ?? folderId, containers.documents ?? folderId, uploaded.path, uploaded.name, input.limits, used, fetchImpl, {
+          submissionId,
+          clientFileKey: received.fields.clientFileKey,
+          entries: received.fields.entries,
+        }),
+      };
     }
     const classified = classifyDatasetFile(uploaded.name, size);
     if (classified.kind === "rejected") {
       return { submissionId, files: [{ name: uploaded.name, ok: false, message: classified.reason }] };
     }
     try {
-      const fileId = await storeDriveFile(token, folderId, uploaded.name, uploaded.path, mimeTypeFor(uploaded.name), fetchImpl);
+      const parent = classified.kind === "video" ? (containers.videos ?? folderId) : (containers.documents ?? folderId);
+      const fileId = await storeNamedFile(token, parent, uploaded.name, uploaded.path, mimeTypeFor(uploaded.name), fetchImpl, {
+        submissionId,
+        clientFileKey: received.fields.clientFileKey,
+        category: classified.kind,
+        size,
+        limits: input.limits,
+      });
       return { submissionId, files: [{ name: uploaded.name, ok: true, fileId, kind: classified.kind, size }] };
     } catch (error) {
       return { submissionId, files: [{ name: uploaded.name, ok: false, message: fileError(error, uploaded.name) }] };
@@ -77,14 +85,59 @@ export async function uploadOneFile(input: {
   });
 }
 
-async function storeArchive(
+async function containerMap(submissionInternalId: number) {
+  const result = await getPool().query<{ kind: string; provider_container_id: string | null }>(
+    "SELECT kind, provider_container_id FROM storage_containers WHERE submission_id = $1",
+    [submissionInternalId],
+  );
+  const map: { root?: string; videos?: string; documents?: string; dataset?: string } = {};
+  for (const row of result.rows) {
+    if (row.provider_container_id && (row.kind === "root" || row.kind === "videos" || row.kind === "documents" || row.kind === "dataset")) {
+      map[row.kind] = row.provider_container_id;
+    }
+  }
+  return map;
+}
+
+async function storeNamedFile(
   token: string,
   folderId: string,
+  name: string,
+  diskPath: string,
+  mime: string,
+  fetchImpl: typeof fetch,
+  context: { submissionId: string; clientFileKey?: string; category: string; size: number; limits: UploadLimits },
+) {
+  if (context.clientFileKey && isUuid(context.clientFileKey)) {
+    const session = await reserveUpload({
+      submissionId: context.submissionId,
+      clientFileKey: context.clientFileKey,
+      name,
+      relativePath: name,
+      category: context.category,
+      size: context.size,
+      mimeType: mime,
+      maxSubmissionBytes: context.limits.maxSubmissionBytes,
+    });
+    if (session.driveFileId) return session.driveFileId;
+    const fileId = await storeDriveFile(token, folderId, name, diskPath, mime, fetchImpl, session.storedName ?? undefined);
+    await recordChunk(session.id, context.size, fileId);
+    return fileId;
+  }
+  return storeDriveFile(token, folderId, name, diskPath, mime, fetchImpl);
+}
+
+async function storeArchive(
+  token: string,
+  datasetFolderId: string,
+  videosFolderId: string,
+  documentsFolderId: string,
   zipPath: string,
   archiveName: string,
   limits: UploadLimits,
   usedBytes: number,
   fetchImpl: typeof fetch,
+  context: { submissionId: string; clientFileKey?: string; entries?: string },
 ): Promise<FileOutcome[]> {
   if (!(await fileStartsWithZipMagic(zipPath))) {
     return [{ name: archiveName, ok: false, message: "This file is not a valid ZIP archive." }];
@@ -112,7 +165,23 @@ async function storeArchive(
       return [{ name: archiveName, ok: false, message: only.message }];
     }
   }
+  const entryKeys = parseEntryKeys(context.entries);
   const outcomes: FileOutcome[] = [];
+  if (context.clientFileKey && isUuid(context.clientFileKey)) {
+    try {
+      const zipSize = (await stat(zipPath)).size;
+      const archiveId = await storeNamedFile(token, datasetFolderId, archiveName, zipPath, "application/zip", fetchImpl, {
+        submissionId: context.submissionId,
+        clientFileKey: context.clientFileKey,
+        category: "archive",
+        size: zipSize,
+        limits,
+      });
+      outcomes.push({ name: archiveName, ok: true, fileId: archiveId, size: zipSize });
+    } catch (error) {
+      outcomes.push({ name: archiveName, ok: false, message: fileError(error, archiveName) });
+    }
+  }
   let acceptedBytes = 0;
   for (const entry of extracted) {
     if (!entry.path || entry.message) {
@@ -125,7 +194,13 @@ async function storeArchive(
         outcomes.push({ name: entry.name, ok: false, message: "This file would make the submission larger than the upload limit." });
         continue;
       }
-      const fileId = await storeDriveFile(token, folderId, entry.name, entry.path, mimeTypeFor(entry.name), fetchImpl);
+      const fileId = await storeNamedFile(token, entry.kind === "video" ? videosFolderId : documentsFolderId, entry.name, entry.path, mimeTypeFor(entry.name), fetchImpl, {
+        submissionId: context.submissionId,
+        clientFileKey: entryKeys.get(entry.name) ?? undefined,
+        category: entry.kind === "document" ? "document" : "video",
+        size: bytes,
+        limits,
+      });
       acceptedBytes += bytes;
       outcomes.push({ name: entry.name, ok: true, fileId, kind: entry.kind, size: bytes });
     } catch (error) {
@@ -135,60 +210,19 @@ async function storeArchive(
   return outcomes;
 }
 
-export async function finalizeSubmission(input: {
-  config: GoogleConfig;
-  record: ResearchRecord;
-  submissionId: string;
-  failedCount: number;
-  fetchImpl?: typeof fetch;
-  now?: Date;
-}) {
-  const fetchImpl = input.fetchImpl ?? fetch;
-  const token = await requestAccessToken(input.config, fetchImpl);
-  const folderId = await findSubmissionFolder(token, input.submissionId, fetchImpl);
-  if (!folderId) throw new SubmissionNotSaved("The submission folder is missing. Nothing was saved.");
-  const stored = await listStoredFiles(token, folderId, fetchImpl);
-  if (stored.length === 0) {
-    await deleteDriveFile(token, folderId, fetchImpl);
-    throw new SubmissionNotSaved("Nothing was saved.");
-  }
-  let videoCount = 0;
-  let documentCount = 0;
-  for (const file of stored) {
-    const classified = classifyDatasetFile(file.name, Number(file.size ?? 0));
-    if (classified.kind === "video") videoCount += 1;
-    if (classified.kind === "document") documentCount += 1;
-  }
-  let syncPending = false;
+function parseEntryKeys(raw: string | undefined) {
+  const keys = new Map<string, string>();
+  if (!raw) return keys;
   try {
-    await upsertSubmissionRow(
-      token,
-      input.config.sheetId,
-      submissionRow({
-        submissionId: input.submissionId,
-        record: input.record,
-        videoCount,
-        documentCount,
-        folderId,
-        fileIds: stored.map((file) => file.id),
-        date: (input.now ?? new Date()).toISOString(),
-        status: input.failedCount > 0 ? "Partial" : "Received",
-      }),
-      fetchImpl,
-    );
-  } catch (error) {
-    syncPending = true;
-    recordSyncFailure(input.submissionId, error);
+    const parsed = JSON.parse(raw) as { name?: string; clientFileKey?: string }[];
+    if (!Array.isArray(parsed)) return keys;
+    for (const entry of parsed) {
+      if (entry.name && entry.clientFileKey && isUuid(entry.clientFileKey)) keys.set(entry.name, entry.clientFileKey);
+    }
+  } catch {
+    return keys;
   }
-  return { submissionId: input.submissionId, partial: input.failedCount > 0, syncPending };
-}
-
-function recordSyncFailure(submissionId: string, error: unknown) {
-  const db = getDatabase();
-  db.prepare(
-    `INSERT INTO sync_jobs (id, submission_id, operation, retry_count, status, last_error, last_attempt)
-     VALUES (?, ?, 'submissions-row', 0, 'pending', ?, ?)`,
-  ).run(`job-${randomBytes(6).toString("hex")}`, submissionId, error instanceof Error ? error.message : "Sheets sync failed", new Date().toISOString());
+  return keys;
 }
 
 function fileError(error: unknown, name: string) {

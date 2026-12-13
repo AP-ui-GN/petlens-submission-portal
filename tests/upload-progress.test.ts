@@ -3,8 +3,8 @@ import { describe, it } from "node:test";
 import { matchStoredUpload, nextChunkRange, uploadPercent, DRIVE_CHUNK_MULTIPLE } from "../src/lib/upload-progress";
 import { parseContentRange, offsetFromRangeHeader, uploadDriveRange } from "../src/server/google/ranges";
 import { rateLimit, resetRateLimitForTests } from "../src/server/rate-limit";
-import { openDatabase } from "../src/server/db";
 import { recordChunk, reserveUpload } from "../src/server/uploads/sessions";
+import { resetDatabase, sampleSubmission } from "./helpers/db";
 
 describe("upload progress", () => {
   it("uses transferred bytes and keeps non-final chunks on the Drive boundary", () => {
@@ -30,52 +30,49 @@ describe("upload progress", () => {
 
 describe("upload sessions", () => {
   it("does not reserve two files that together exceed the submission limit", async () => {
-    const db = openDatabase(":memory:");
+    await resetDatabase();
+    const created = await sampleSubmission("limit");
     const base = {
-      db,
-      submissionId: "SUB-AABBCCDDEEFF",
+      submissionId: created.submissionId,
       name: "walk.mp4",
       relativePath: "walk.mp4",
       category: "video",
       size: 60,
       mimeType: "video/mp4",
       maxSubmissionBytes: 100,
-      storedBytes: 0,
     };
     const results = await Promise.allSettled([
-      reserveUpload({ ...base, idempotencyKey: "a" }),
-      reserveUpload({ ...base, idempotencyKey: "b", name: "other.mp4", relativePath: "other.mp4" }),
+      reserveUpload({ ...base, clientFileKey: crypto.randomUUID() }),
+      reserveUpload({ ...base, clientFileKey: crypto.randomUUID(), name: "other.mp4", relativePath: "other.mp4" }),
     ]);
     assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
     assert.equal(results.filter((result) => result.status === "rejected").length, 1);
   });
 
-  it("returns the confirmed byte count for an idempotency key instead of starting over", async () => {
-    const db = openDatabase(":memory:");
+  it("returns the confirmed byte count for the same file key instead of starting over", async () => {
+    await resetDatabase();
+    const created = await sampleSubmission("resume");
+    const clientFileKey = crypto.randomUUID();
     const first = await reserveUpload({
-      db,
-      submissionId: "SUB-AABBCCDDEEFF",
-      idempotencyKey: "same",
+      submissionId: created.submissionId,
+      clientFileKey,
       name: "walk.mp4",
       relativePath: "walk.mp4",
       category: "video",
       size: 300,
       mimeType: "video/mp4",
       maxSubmissionBytes: 1000,
-      storedBytes: 40,
     });
-    recordChunk(db, first.id, 256);
+    await recordChunk(first.id, 256);
     const again = await reserveUpload({
-      db,
-      submissionId: "SUB-AABBCCDDEEFF",
-      idempotencyKey: "same",
+      submissionId: created.submissionId,
+      clientFileKey,
       name: "walk.mp4",
       relativePath: "walk.mp4",
       category: "video",
       size: 300,
       mimeType: "video/mp4",
       maxSubmissionBytes: 1000,
-      storedBytes: 40,
     });
     assert.equal(again.id, first.id);
     assert.equal(again.uploadedBytes, 256);
