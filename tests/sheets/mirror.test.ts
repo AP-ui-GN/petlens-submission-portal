@@ -21,7 +21,8 @@ describe("sheets mirror", () => {
       const body = typeof init?.body === "string" ? init.body : "";
       calls.push(`${init?.method ?? "GET"} ${url} ${body}`);
       if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("fields=sheets.properties.title")) {
+      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
+      if (url.includes("fields=sheets.properties")) {
         return Response.json({
           sheets: [{ properties: { title: "OWNER DATA" } }, { properties: { title: "SUBMISSIONS" } }, { properties: { title: "DOG DATA" } }],
         });
@@ -50,7 +51,7 @@ describe("sheets mirror", () => {
     const afterSecond = calls.filter((call) => call.includes(":append")).length;
     assert.equal(afterFirst, afterSecond);
     assert.ok(afterFirst >= 1);
-    assert.equal(calls.some((call) => call.includes(":clear")), true);
+    assert.equal(calls.some((call) => call.includes(":clear")), false);
     assert.equal(calls.some((call) => call.includes(":batchUpdate") && call.includes("DOG INVENTORY")), true);
     assert.equal(calls.some((call) => call.includes(":batchUpdate") && call.includes('"title":"OWNER DATA"')), false);
   });
@@ -61,7 +62,8 @@ describe("sheets mirror", () => {
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("fields=sheets.properties.title")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
+      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
+      if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
       if (failures < 1 && url.includes("/values/") && init?.method === "PUT") {
         failures += 1;
         return new Response("no", { status: 500 });
@@ -71,6 +73,36 @@ describe("sheets mirror", () => {
     };
     await syncInventoryTabs(config, fetchImpl);
     assert.equal(failures, 1);
+  });
+
+  it("does not write a reporting tab whose header belongs to someone else", async () => {
+    await resetDatabase();
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      calls.push(`${init?.method ?? "GET"} ${url}`);
+      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
+      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
+      if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "VIDEO INVENTORY" } }] });
+      if (url.includes("VIDEO%20INVENTORY") && init?.method !== "PUT") return Response.json({ values: [["Legacy column", "Keep me"]] });
+      if (url.includes("/values/") || url.includes(":batchUpdate") || url.includes(":append")) return Response.json({ values: [] });
+      throw new Error(url);
+    };
+    await assert.rejects(() => syncInventoryTabs(config, fetchImpl), /different header/);
+    assert.equal(calls.some((call) => call.startsWith("PUT")), false);
+  });
+
+  it("stops before any sheet write when the Google account is not petlens.app@gmail.com", async () => {
+    const calls: string[] = [];
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
+      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "other@example.com" } });
+      throw new Error(url);
+    };
+    await assert.rejects(() => syncInventoryTabs(config, fetchImpl), /not petlens.app@gmail.com/);
+    assert.equal(calls.some((call) => call.includes("spreadsheets")), false);
   });
 
   it("keeps a finalized submission when Sheets is unavailable", async () => {

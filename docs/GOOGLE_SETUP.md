@@ -26,4 +26,21 @@ Set these on the server only. Do not put them in the browser or in the Python cl
 
 ## What is still unverified
 
-Folder creation, resumable Drive sessions, checksum confirmation against a real file id, and a live sheet update. Those wait for an explicit approval to use the credentials.
+This workspace has none of the variables above set. `npx tsx scripts/live-google-check.ts` exits with status `BLOCKED` and makes no Google call. Folder creation, resumable Drive sessions, checksum confirmation against a real file id, and a live sheet update have not been run.
+
+The mirror reads a reporting tab before it writes. If that tab already has a header that does not match the portal header, the sync stops and leaves the tab unchanged. Rows whose id is not in PostgreSQL are kept. Blank trailing rows, or leftover copies of rows just rewritten, are the only cells cleared.
+
+## How to create the OAuth client
+
+Do this in Google Cloud Console while signed in as `petlens.app@gmail.com`. A password is not stored by this repository.
+
+1. Open https://console.cloud.google.com/ and select or create a project used only for PetLens.
+2. Enable the Google Drive API and the Google Sheets API.
+3. Configure the OAuth consent screen. Add `petlens.app@gmail.com` as a test user if the app is in testing.
+4. Create an OAuth client of type Desktop app.
+5. The scopes are `https://www.googleapis.com/auth/drive` and `https://www.googleapis.com/auth/spreadsheets`. `drive.file` cannot see the existing `Petlens Dataset` folder, so it is not sufficient. The Sheets scope is what lets the server update reporting tabs. The server still refuses to write `OWNER DATA`, `DOG DATA`, `CONSENT`, `RESPONSES`, and `BATCH SUBMISSIONS`.
+6. Run a one-time installed-app flow with those scopes and copy the refresh token into the server environment. Confirm the token's Drive `about` email is `petlens.app@gmail.com` before any upload.
+7. Copy the spreadsheet id from the `Data - PETLENS FORM` URL into `GOOGLE_SHEET_ID`.
+8. Optional: copy the id of the existing `01 - Incoming Videos` folder into `GOOGLE_INCOMING_FOLDER_ID`.
+
+Put the values in the server environment or the secure secret form. Do not commit them and do not paste them into the repository. After they are available to this workspace, run `npx tsx scripts/live-google-check.ts`. That command is read-only: it checks the account, lists `Petlens Dataset`, and lists spreadsheet tabs.

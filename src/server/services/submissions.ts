@@ -3,7 +3,7 @@ import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { getPool } from "@/server/db/pool";
 import { withTransaction } from "@/server/db/tx";
 import type { GoogleConfig } from "@/server/google/config";
-import { requestAccessToken } from "@/server/google/auth";
+import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { submissionRow, upsertSubmissionRow } from "@/server/google/submit";
 import { ensureSubmissionTree } from "@/server/storage/adapters/google-drive";
@@ -179,6 +179,7 @@ export async function rememberContainers(
 
 export async function prepareDriveTree(config: GoogleConfig, submissionId: string, fetchImpl: typeof fetch = fetch) {
   const token = await requestAccessToken(config, fetchImpl);
+  await assertPetLensAccount(token, fetchImpl);
   const tree = await ensureSubmissionTree(token, submissionId, fetchImpl);
   await rememberContainers(submissionId, tree);
   return tree;

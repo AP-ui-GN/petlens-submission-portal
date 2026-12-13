@@ -1,5 +1,7 @@
 import type { GoogleConfig } from "@/server/google/config";
+import { GOOGLE_ACCOUNT } from "@/server/google/config";
 import { SubmissionNotSaved } from "@/server/google/errors";
+import { googleJson } from "@/server/google/http";
 
 export async function requestAccessToken(config: GoogleConfig, fetchImpl: typeof fetch) {
   const body = new URLSearchParams({
@@ -19,4 +21,17 @@ export async function requestAccessToken(config: GoogleConfig, fetchImpl: typeof
     throw new SubmissionNotSaved("Google did not grant access. Nothing was saved.");
   }
   return payload.access_token;
+}
+
+export async function assertPetLensAccount(token: string, fetchImpl: typeof fetch) {
+  const about = await googleJson<{ user?: { emailAddress?: string } }>(
+    fetchImpl,
+    "https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)",
+    token,
+  );
+  const email = about.user?.emailAddress?.toLowerCase() ?? "";
+  if (email !== GOOGLE_ACCOUNT) {
+    throw new SubmissionNotSaved("The Google account is not petlens.app@gmail.com. Nothing was saved.");
+  }
+  return email;
 }
