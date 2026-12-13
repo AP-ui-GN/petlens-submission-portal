@@ -23,12 +23,18 @@ export type CreateInput = {
   notes: string;
   idempotencyKey: string;
   consentVersionId: number;
+  consentAccepted: boolean;
+  consentBodySha256: string;
 };
 
 export async function createResearchSubmission(input: CreateInput) {
   if (!isUuid(input.idempotencyKey)) throw new SubmissionNotSaved("The submission could not be started. Nothing was saved.");
+  if (input.consentAccepted !== true) throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
   const consent = await currentConsentVersion();
   if (!consent || consent.id !== input.consentVersionId) {
+    throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
+  }
+  if (input.consentBodySha256.toLowerCase() !== consent.bodySha256.toLowerCase()) {
     throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
   }
   if (consentBlockedInProduction(consent)) {

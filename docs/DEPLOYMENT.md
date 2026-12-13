@@ -7,7 +7,8 @@ PostgreSQL is the application database (`DATABASE_URL`). Run `npm run db:migrate
 - `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, and `GOOGLE_OAUTH_REFRESH_TOKEN` for petlens.app@gmail.com. These stay on the server. Do not prefix them with `NEXT_PUBLIC_`.
 - `GOOGLE_SHEET_ID` for the existing spreadsheet `Data - PETLENS FORM`.
 - The Drive folders `Petlens Dataset` and `01 - Incoming Videos` must already exist. The app does not create them.
-- `DATABASE_URL` for PostgreSQL. `PETLENS_DATA_KEY` (64 hex characters) is required when `PETLENS_ENV=production`.
+- `DATABASE_URL` for the runtime role `petlens_app`. This role is not a superuser. `DATABASE_MIGRATE_URL` is a separate role that can apply `migrations/`. `PETLENS_DATA_KEY` (64 hex characters) is required when `PETLENS_ENV=production`.
+- PostgreSQL disk for `upload_chunks` while uploads are in progress. See `docs/UPLOAD_STAGING.md`. The app container disk is not that store.
 - `GOOGLE_INCOMING_FOLDER_ID` for the existing `01 - Incoming Videos` folder. When it is unset, the app looks that folder up by name and still refuses to create it.
 - Upload limits in `.env.example`.
 - HTTPS in front of the Node server. This repository does not terminate TLS by itself.

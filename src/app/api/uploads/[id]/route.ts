@@ -8,7 +8,8 @@ import { originAllowed } from "@/server/security/origin";
 import { rateLimit } from "@/server/rate-limit";
 import { getPool } from "@/server/db/pool";
 import { authorizeSubmission } from "@/server/services/submissions";
-import { getUpload, markUploadFailed, publicUpload, recordChunk, saveDriveSession } from "@/server/uploads/sessions";
+import { getUpload, markUploadFailed, publicUpload } from "@/server/uploads/sessions";
+import { acceptDurableChunk, pushStagedBytes } from "@/server/uploads/staging";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -52,35 +53,31 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     const magic = magicByteProblem(session.originalName, bytes);
     if (magic) {
       await markUploadFailed(session.id, magic);
-      return NextResponse.json({ ok: false, message: magic, uploadedBytes: 0 }, { status: 400 });
+      return NextResponse.json({ ok: false, message: magic, uploadedBytes: session.uploadedBytes }, { status: 400 });
     }
   }
-  const config = readGoogleConfig();
-  if (!config) return NextResponse.json({ ok: false, message: "Google Drive and Sheets are not connected. Nothing was saved." }, { status: 503 });
+  let stagedBytes = session.uploadedBytes;
   try {
-    const provider = new GoogleDriveStorage(config, fetch);
-    let sessionUrl = session.driveSessionUrl;
-    if (!sessionUrl) {
-      const container = await containerFor(session.internalSubmissionId, session.category);
-      if (!container) throw new Error("The submission folder is missing.");
-      const started = await provider.beginUpload({
-        container: { provider: "gdrive", id: container },
-        storedName: session.storedName ?? session.originalName,
-        size: session.size,
-        mimeType: session.mimeType,
-        tags: { submissionId: session.submissionId, clientFileKey: session.clientFileKey },
-      });
-      sessionUrl = started.providerState;
-      await saveDriveSession(session.id, sessionUrl);
-    }
-    const pushed = await provider.uploadChunk({ providerState: sessionUrl, offset: range.start, bytes, total: session.size });
-    await recordChunk(session.id, pushed.nextOffset, pushed.object?.ref.id);
+    const accepted = await acceptDurableChunk(session.id, range.start, Buffer.from(bytes));
+    stagedBytes = accepted.uploadedBytes;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The upload chunk was not stored.";
+    return NextResponse.json({ ok: false, message, uploadedBytes: session.uploadedBytes }, { status: 409 });
+  }
+  const config = readGoogleConfig();
+  if (!config) {
+    const updated = await getUpload(session.id);
+    return NextResponse.json({ ok: true, staged: true, ...publicUpload(updated ?? session) });
+  }
+  try {
+    const container = await containerFor(session.internalSubmissionId, session.category);
+    if (!container) throw new Error("The submission folder is missing.");
+    await pushStagedBytes({ sessionId: session.id, provider: new GoogleDriveStorage(config, fetch), containerId: container });
     const updated = await getUpload(session.id);
     return NextResponse.json({ ok: true, ...publicUpload(updated ?? session) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Drive did not accept the upload chunk.";
-    await markUploadFailed(session.id, message);
-    return NextResponse.json({ ok: false, message, uploadedBytes: session.uploadedBytes }, { status: 502 });
+    return NextResponse.json({ ok: false, staged: true, message, uploadedBytes: stagedBytes }, { status: 502 });
   }
 }
 

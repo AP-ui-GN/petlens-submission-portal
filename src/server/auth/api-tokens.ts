@@ -4,11 +4,16 @@ import { roleAllows, type AdminRole } from "@/server/auth/admin";
 
 const DEFAULT_DAYS = 90;
 
-export async function createApiToken(input: { userId: number; name: string; scopes: string[]; days?: number }) {
+export async function createApiToken(input: { actorUserId?: number; userId: number; name: string; scopes: string[]; days?: number }) {
+  const actorId = input.actorUserId ?? input.userId;
+  const actor = await getPool().query<{ role: AdminRole; status: string }>("SELECT role, status FROM admin_users WHERE id = $1", [actorId]);
+  if (actor.rows[0]?.role !== "owner" || actor.rows[0]?.status !== "active") throw new Error("Only an owner can create tokens.");
   const user = await getPool().query<{ role: AdminRole; status: string }>("SELECT role, status FROM admin_users WHERE id = $1", [input.userId]);
   const role = user.rows[0];
   if (!role || role.status !== "active") throw new Error("This account is not allowed.");
-  if (role.role !== "owner") throw new Error("Only an owner can create tokens.");
+  for (const scope of input.scopes) {
+    if (!scopeAllows(role.role, input.scopes, scope)) throw new Error("This token asks for a permission the account does not have.");
+  }
   const issued = newSecretToken();
   const days = input.days ?? DEFAULT_DAYS;
   const expires = new Date(Date.now() + days * 24 * 60 * 60 * 1000);

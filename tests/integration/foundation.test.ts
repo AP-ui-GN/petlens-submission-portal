@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getPool } from "../../src/server/db/pool";
+import { getMigratePool, getPool } from "../../src/server/db/pool";
 import { createResearchSubmission, finalizePortalSubmission } from "../../src/server/services/submissions";
 import { recordChunk, reserveUpload } from "../../src/server/uploads/sessions";
-import { resetDatabase, sampleSubmission } from "../helpers/db";
+import { consentProof, resetDatabase, sampleSubmission } from "../helpers/db";
 
 const record = {
   fullName: "Ruth Chen",
@@ -17,12 +17,10 @@ const record = {
 describe("submission foundation", () => {
   it("returns the same submission for the same idempotency key and records consent once", async () => {
     await resetDatabase();
-    const consent = await getPool().query<{ id: string }>(
-      "SELECT id FROM consent_versions WHERE version_label = 'placeholder-not-for-production'",
-    );
     const idempotencyKey = crypto.randomUUID();
-    const first = await createResearchSubmission({ ...record, idempotencyKey, consentVersionId: Number(consent.rows[0]?.id) });
-    const second = await createResearchSubmission({ ...record, idempotencyKey, consentVersionId: Number(consent.rows[0]?.id) });
+    const proof = await consentProof();
+    const first = await createResearchSubmission({ ...record, idempotencyKey, ...proof });
+    const second = await createResearchSubmission({ ...record, idempotencyKey, ...proof });
     assert.match(first.submissionId, /^PL-\d{4}-\d{4,}$/);
     assert.equal(second.submissionId, first.submissionId);
     assert.equal(typeof first.uploadToken, "string");
@@ -31,7 +29,7 @@ describe("submission foundation", () => {
     assert.equal(consents.rowCount, 1);
     assert.ok(consents.rows[0]?.accepted_at);
     await assert.rejects(
-      () => getPool().query("UPDATE consent_records SET accepted_name = 'Other'"),
+      () => getMigratePool().query("UPDATE consent_records SET accepted_name = 'Other'"),
       /immutable/,
     );
   });
@@ -39,7 +37,14 @@ describe("submission foundation", () => {
   it("rejects create when consent is missing", async () => {
     await resetDatabase();
     await assert.rejects(
-      () => createResearchSubmission({ ...record, idempotencyKey: crypto.randomUUID(), consentVersionId: 999999 }),
+      () =>
+        createResearchSubmission({
+          ...record,
+          idempotencyKey: crypto.randomUUID(),
+          consentVersionId: 999999,
+          consentAccepted: true,
+          consentBodySha256: "a".repeat(64),
+        }),
       /Consent is required/,
     );
   });

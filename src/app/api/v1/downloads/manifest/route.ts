@@ -13,6 +13,8 @@ export async function POST(request: Request) {
       breed: body?.filter?.breed?.[0],
       gaitType: body?.filter?.gait_type?.[0],
       reviewStatus: auth.principal.role === "dataset_user" ? "approved" : body?.filter?.review_status?.[0],
+      datasetOnly: auth.principal.role === "dataset_user",
+      accessUserId: auth.principal.role === "dataset_user" ? auth.principal.userId : undefined,
       limit: Math.min(body?.max_files ?? 500, 500),
     },
     false,

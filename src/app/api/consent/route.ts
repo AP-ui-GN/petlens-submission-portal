@@ -11,6 +11,7 @@ export async function GET() {
     versionId: version.id,
     versionLabel: version.versionLabel,
     body: version.bodyText,
+    bodySha256: version.bodySha256,
     productionBlocked: version.productionBlocked,
   });
 }

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { problem, requireScope } from "@/server/auth/request";
+import { grantAllows } from "@/server/services/access";
 import { datasetVideoAllowed, signDownload } from "@/server/services/exports";
 import { getPool } from "@/server/db/pool";
 
@@ -10,7 +11,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   if (!auth.principal) return auth.response;
   const { id } = await context.params;
   const allowed = await datasetVideoAllowed(id, {});
-  if (!allowed && auth.principal.role === "dataset_user") {
+  if (auth.principal.role === "dataset_user" && (!allowed || !(await grantAllows(auth.principal.userId, allowed)))) {
     return NextResponse.json(problem(404, "The video is not available.", "not_found"), { status: 404 });
   }
   if (!allowed && auth.principal.role !== "owner" && auth.principal.role !== "admin" && auth.principal.role !== "reviewer") {

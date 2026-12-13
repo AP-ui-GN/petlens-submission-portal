@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { getPool } from "@/server/db/pool";
+import { getMigratePool } from "@/server/db/pool";
 
 export async function migrate(directory = path.join(process.cwd(), "migrations")) {
-  const pool = getPool();
+  const pool = getMigratePool();
   await pool.query(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       filename text PRIMARY KEY,
@@ -36,6 +36,9 @@ export async function migrate(directory = path.join(process.cwd(), "migrations")
     } finally {
       client.release();
     }
+  }
+  if (process.env.PETLENS_ENV !== "production") {
+    await pool.query("ALTER ROLE petlens_app WITH LOGIN PASSWORD 'petlens_app'");
   }
 }
 

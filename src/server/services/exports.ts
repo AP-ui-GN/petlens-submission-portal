@@ -11,6 +11,7 @@ export type VideoFilter = {
   limit?: number;
   cursor?: string;
   datasetOnly?: boolean;
+  accessUserId?: number;
 };
 
 export async function listVideos(filter: VideoFilter, includePii: boolean) {
@@ -37,6 +38,15 @@ export async function listVideos(filter: VideoFilter, includePii: boolean) {
        AND ($5::text IS NULL OR v.review_status = $5)
        AND ($6::text IS NULL OR s.public_id = $6)
        AND ($8::boolean = false OR (v.review_status = 'approved' AND p.allows_dataset_access IS TRUE))
+       AND ($9::bigint IS NULL OR EXISTS (
+         SELECT 1 FROM access_grants g
+         WHERE g.user_id = $9 AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
+           AND (
+             g.scope_type = 'all_approved'
+             OR (g.scope_type = 'submission' AND g.scope_id = s.public_id)
+             OR (g.scope_type = 'dog' AND g.scope_id = dogs.public_id)
+           )
+       ))
      ORDER BY v.id
      LIMIT $7`,
     [
@@ -48,6 +58,7 @@ export async function listVideos(filter: VideoFilter, includePii: boolean) {
       filter.submission ?? null,
       limit + 1,
       filter.datasetOnly === true,
+      filter.accessUserId ?? null,
     ],
   );
   const page = result.rows.slice(0, limit);

@@ -172,6 +172,8 @@ Step by step:
 6. **Crash window.** If the process dies after Drive confirms but before the commit, the session is left `finalizing`. The `storage.reconcile` job calls `findByTags({videoId})` and `stat`, compares size and MD5, and either completes the records or marks the session `failed`. No second copy is created because the retry first checks for an existing tagged object.
 7. **Abandoned sessions.** `upload.expire` marks sessions `expired`, releases the reserved bytes, and calls `abortUpload`.
 
+The running portal stages each accepted chunk in PostgreSQL `upload_chunks` before acknowledging it. Provider session failure creates a new provider session and sends those rows again. See `docs/UPLOAD_STAGING.md`. A container filesystem is not the durable copy.
+
 ### 6.1 Duplicate protection
 
 - Same `client_file_key`: idempotent session (never a second record).

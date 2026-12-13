@@ -61,6 +61,7 @@ export function SubmissionForm() {
   const [consent, setConsent] = useState(false);
   const [consentBody, setConsentBody] = useState<string | null>(null);
   const [consentVersionId, setConsentVersionId] = useState<number | null>(null);
+  const [consentBodySha256, setConsentBodySha256] = useState<string | null>(null);
   const [consentBlocked, setConsentBlocked] = useState<string | null>(null);
   const [dogs, setDogs] = useState<DogDraft[]>([]);
   const [fileDogs, setFileDogs] = useState<Record<string, string>>({});
@@ -138,8 +139,8 @@ export function SubmissionForm() {
       return;
     }
     const consentResponse = await fetch("/api/consent");
-    const consentJson = (await consentResponse.json()) as { ok?: boolean; versionId?: number; body?: string; productionBlocked?: boolean };
-    if (!consentResponse.ok || !consentJson.versionId || !consentJson.body) {
+    const consentJson = (await consentResponse.json()) as { ok?: boolean; versionId?: number; body?: string; bodySha256?: string; productionBlocked?: boolean };
+    if (!consentResponse.ok || !consentJson.versionId || !consentJson.body || !consentJson.bodySha256) {
       setNotice("Consent text is not available. Nothing was saved.");
       return;
     }
@@ -147,6 +148,7 @@ export function SubmissionForm() {
     setResearcher(parsed.data);
     setConsentVersionId(consentJson.versionId);
     setConsentBody(consentJson.body);
+    setConsentBodySha256(consentJson.bodySha256);
     setConsentBlocked(consentJson.productionBlocked ? "This consent text is a placeholder and is blocked in production." : null);
     setNotice(null);
     setStep(2);
@@ -232,7 +234,7 @@ export function SubmissionForm() {
       sessionStorage.setItem("petlens-idempotency-key", idempotencyRef.current);
     }
     if (submissionRef.current) return submissionRef.current;
-    if (!consentVersionId) throw new Error("Consent is required. Nothing was saved.");
+    if (!consentVersionId || !consentBodySha256 || !consent) throw new Error("Consent is required. Nothing was saved.");
     const response = await fetch("/api/submissions", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -241,6 +243,8 @@ export function SubmissionForm() {
         record: { ...researcher, notes },
         idempotencyKey: idempotencyRef.current,
         consentVersionId,
+        consentAccepted: true,
+        consentBodySha256,
       }),
     });
     const body = (await response.json()) as SubmitResponse & { uploadToken?: string | null; alreadyExisted?: boolean };
@@ -800,6 +804,7 @@ async function uploadChunked(submissionId: string, token: string, source: LocalF
     return [{ name: source.name, ok: true as const, fileId: startBody.fileId, kind: source.kind, size: source.size }];
   }
   let offset = Number(startBody.uploadedBytes) || 0;
+  if (offset >= source.size) throw new Error(startBody.message || "The file is stored for retry. Drive has not finished.");
   setUploadBytes(source.sourceKey, offset, publish, current());
   let fileId = startBody.fileId;
   while (offset < source.size) {
@@ -828,6 +833,7 @@ function uploadZip(submissionId: string, token: string, source: LocalFile, group
     form.set("uploadToken", token);
     form.set("clientFileKey", source.clientFileKey);
     form.set("entries", JSON.stringify(grouped.map((item) => ({ name: item.name, clientFileKey: item.clientFileKey }))));
+    form.set("size", String(source.file.size));
     form.append("file", source.file, source.sourceName);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/submissions");
@@ -838,7 +844,7 @@ function uploadZip(submissionId: string, token: string, source: LocalFile, group
     };
     xhr.onload = () => {
       const result = JSON.parse(xhr.responseText) as { ok?: boolean; files?: { name: string; ok: boolean; fileId?: string; message?: string; kind?: LocalFile["kind"]; size?: number }[]; message?: string };
-      if (xhr.status >= 200 && xhr.status < 300 && result.ok && result.files) {
+      if (xhr.status >= 200 && xhr.status < 300 && result.files) {
         resolve(
           result.files.map((file) => ({
             name: file.name,

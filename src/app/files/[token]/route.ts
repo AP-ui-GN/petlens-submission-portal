@@ -1,15 +1,16 @@
 import { NextResponse } from "next/server";
 import { readGoogleConfig } from "@/server/google/config";
 import { GoogleDriveStorage } from "@/server/storage/adapters/google-drive";
-import { readDownloadToken } from "@/server/services/exports";
+import { authorizeFileRequest } from "@/server/services/access";
 import { getPool } from "@/server/db/pool";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, context: { params: Promise<{ token: string }> }) {
   const { token } = await context.params;
-  const payload = readDownloadToken(token);
-  if (!payload) return new NextResponse("The download link is not valid.", { status: 403 });
+  const authorized = await authorizeFileRequest(token);
+  if (!authorized.ok) return new NextResponse(authorized.message, { status: authorized.status });
+  const payload = authorized.payload;
   const video = await getPool().query<{ original_filename: string | null; size_bytes: string | null; provider_object_id: string | null }>(
     `SELECT so.original_filename, so.size_bytes::text, so.provider_object_id
      FROM videos v LEFT JOIN storage_objects so ON so.id = v.storage_object_id

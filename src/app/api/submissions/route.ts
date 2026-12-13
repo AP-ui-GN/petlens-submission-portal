@@ -48,6 +48,9 @@ async function handleJson(request: Request) {
     const result = connectionCheck();
     return NextResponse.json(result.body, { status: result.status });
   }
+  if (intent === "create" && (body.consentAccepted !== true || typeof body.consentBodySha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.consentBodySha256))) {
+    return NextResponse.json(failure("Consent is required. Nothing was saved."), { status: 400 });
+  }
   const config = readGoogleConfig();
   if (!config && !driveSkipped()) {
     const blocked = connectionCheck();
@@ -69,10 +72,17 @@ async function handleJson(request: Request) {
       }
       const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
       const consentVersionId = typeof body.consentVersionId === "number" ? body.consentVersionId : Number(body.consentVersionId);
-      if (!isUuid(idempotencyKey) || !Number.isInteger(consentVersionId)) {
+      const consentBodySha256 = typeof body.consentBodySha256 === "string" ? body.consentBodySha256 : "";
+      if (!isUuid(idempotencyKey) || !Number.isInteger(consentVersionId) || body.consentAccepted !== true || !/^[a-f0-9]{64}$/i.test(consentBodySha256)) {
         return NextResponse.json(failure("Consent is required. Nothing was saved."), { status: 400 });
       }
-      const created = await createResearchSubmission({ ...record.data, idempotencyKey, consentVersionId });
+      const created = await createResearchSubmission({
+        ...record.data,
+        idempotencyKey,
+        consentVersionId,
+        consentAccepted: true,
+        consentBodySha256,
+      });
       if (config && !created.alreadyExisted) await prepareDriveTree(config, created.submissionId);
       const response: SubmitResponse = {
         ok: true,
@@ -136,7 +146,8 @@ async function handleJson(request: Request) {
     }
   } catch (error) {
     const message = error instanceof SubmissionNotSaved ? error.message : "The submission was not saved.";
-    return NextResponse.json(failure(message), { status: 502 });
+    const status = message.startsWith("Consent") ? 400 : 502;
+    return NextResponse.json(failure(message), { status });
   }
   return NextResponse.json(failure("The submission could not be read. Nothing was saved."), { status: 400 });
 }
@@ -149,13 +160,16 @@ async function handleUpload(request: Request) {
   }
   try {
     const uploaded = await uploadOneFile({ config, request, limits: readUploadLimits() });
-    const response: SubmitResponse = {
-      ok: true,
-      saved: false,
-      connected: true,
-      submissionId: uploaded.submissionId,
-      files: uploaded.files,
-    };
+    const response: SubmitResponse = uploaded.ok
+      ? { ok: true, saved: false, connected: true, submissionId: uploaded.submissionId, files: uploaded.files }
+      : {
+          ok: false,
+          saved: false,
+          connected: true,
+          submissionId: uploaded.submissionId,
+          files: uploaded.files,
+          message: "One or more files were not stored.",
+        };
     return NextResponse.json(response);
   } catch (error) {
     const message = error instanceof SubmissionNotSaved ? error.message : "The file was not uploaded.";

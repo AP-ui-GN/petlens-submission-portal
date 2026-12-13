@@ -67,7 +67,8 @@ export type SubmitResponse =
   | { ok: true; saved: false; connected: true; submissionId: string; files: StoredFileResult[] }
   | { ok: true; saved: true; connected: true; submissionId: string; partial: boolean; syncPending: boolean }
   | { ok: false; saved: false; connected: false; message: string }
-  | { ok: false; saved: false; connected: true; message: string };
+  | { ok: false; saved: false; connected: true; message: string }
+  | { ok: false; saved: false; connected: true; submissionId: string; files: StoredFileResult[]; message: string };
 
 export function connectionCheck(env: NodeJS.ProcessEnv = process.env): { status: number; body: SubmitResponse } {
   if (!readGoogleConfig(env)) {

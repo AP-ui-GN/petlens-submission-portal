@@ -16,4 +16,7 @@ COPY --from=build /app/migrations ./migrations
 ENV NODE_ENV=production
 ENV PORT=3000
 EXPOSE 3000
+# Apply migrations with DATABASE_MIGRATE_URL before starting.
+# DATABASE_URL must be the petlens_app role on Postgres outside this container.
+# In-progress upload bytes live in that database, not in this image's disk.
 CMD ["node", "server.js"]

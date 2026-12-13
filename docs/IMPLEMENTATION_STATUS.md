@@ -1,13 +1,15 @@
 # Implementation status
 
+Audit fixes on `cursor/pr2-audit-fixes-e680` are described in `docs/UPLOAD_STAGING.md` and the remediation section of `docs/PR2_INDEPENDENT_AUDIT.md`.
+
 This follows the proposed design in `docs/UPDATED_SYSTEM_ARCHITECTURE.md`, `docs/UPDATED_DATABASE_SCHEMA.md`, `docs/IMPLEMENTATION_ROADMAP.md`, `docs/STORAGE_PROVIDER_DESIGN.md`, and `docs/API_AND_DATASET_ACCESS_DESIGN.md`.
 
 Decisions use the recommendation column in the architecture document. Consent wording is still the placeholder row. Production create is rejected while that placeholder is current (`PETLENS_ENV=production`). Additional notes stay required.
 
 ## What the code does
 
-- PostgreSQL schema migrations `0001` through `0010`, applied by `npm run db:migrate`. Roles `petlens_migrator`, `petlens_app`, and `petlens_readonly` are created without login passwords.
-- Submission create allocates `PL-YYYY-NNNN`, stores a hashed upload token, and writes `consent_records` in the same transaction. The token is returned once.
+- PostgreSQL schema migrations `0001` through `0011`, applied by `npm run db:migrate`. The running app uses `petlens_app`. Migrations use `DATABASE_MIGRATE_URL`.
+- Submission create allocates `PL-YYYY-NNNN`, stores a hashed upload token, and writes `consent_records` in the same transaction. The request must include `consentAccepted: true` and the SHA-256 of the current consent text. The token is returned once.
 - Each file uses a `client_file_key`. Two files with the same original name get two rows and two stored names (`VID-` / `DOC-` / `ARC-` prefix). Drive upload does not skip a file because another file already has the original name.
 - Upload reservations update `reserved_bytes` and `stored_bytes` in a transaction, and a daily byte counter. Expired sessions release the reservation.
 - The Drive session URL is encrypted in `upload_sessions.provider_state_enc`. It is not returned to the browser.
