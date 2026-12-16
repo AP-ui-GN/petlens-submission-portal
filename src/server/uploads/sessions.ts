@@ -53,6 +53,25 @@ type SessionRow = {
   provider_confirmed_bytes: string;
 };
 
+function containerKind(kind: string) {
+  if (kind === "document") return "documents";
+  if (kind === "archive") return "dataset";
+  return "videos";
+}
+
+async function attachContainer(client: PoolClient, storageObjectId: string, submissionId: string, kind: string) {
+  await client.query(
+    `UPDATE storage_objects
+     SET container_id = containers.id
+     FROM storage_containers containers
+     WHERE storage_objects.id = $1
+       AND storage_objects.container_id IS NULL
+       AND containers.submission_id = $2
+       AND containers.kind = $3`,
+    [storageObjectId, submissionId, containerKind(kind)],
+  );
+}
+
 function mapRow(row: SessionRow): UploadSession {
   let driveSessionUrl: string | null = null;
   if (row.provider_state_enc) {
@@ -144,6 +163,7 @@ export async function reserveUpload(input: {
     ]);
     if (existing.rows[0]) {
       const current = existing.rows[0];
+      if (current.storage_object_id) await attachContainer(client, current.storage_object_id, row.id, current.kind);
       if (current.status === "expired" || current.status === "aborted") {
         const size = Number(current.planned_size);
         if (Number(row.stored_bytes) + Number(row.reserved_bytes) + size > input.maxSubmissionBytes) {
@@ -216,6 +236,7 @@ export async function reserveUpload(input: {
       row.id,
       input.size,
     ]);
+    if (storageObjectId) await attachContainer(client, storageObjectId, row.id, kind);
     const loaded = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.id = $1`, [inserted.rows[0]?.id]);
     const session = loaded.rows[0];
     if (!session) throw new Error("The upload was not started.");
@@ -262,7 +283,19 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
     if (row.storage_object_id) {
       await client.query(
         `UPDATE storage_objects
-         SET status = 'stored', provider_object_id = $2, stored_at = now(), size_bytes = $3, sha256 = COALESCE($4, sha256)
+         SET status = 'stored', provider_object_id = $2, stored_at = now(), size_bytes = $3, sha256 = COALESCE($4, sha256),
+             container_id = COALESCE(container_id, (
+               SELECT containers.id
+               FROM upload_sessions sessions
+               JOIN storage_containers containers ON containers.submission_id = sessions.submission_id
+                 AND containers.kind = CASE sessions.kind
+                   WHEN 'document' THEN 'documents'
+                   WHEN 'archive' THEN 'dataset'
+                   ELSE 'videos'
+                 END
+               WHERE sessions.storage_object_id = storage_objects.id
+               LIMIT 1
+             ))
          WHERE id = $1`,
         [row.storage_object_id, fileId, uploadedBytes, sha256 ?? null],
       );

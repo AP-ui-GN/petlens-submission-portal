@@ -85,9 +85,9 @@ Verified live on 15 Dec 2026, with credentials in `.env.local`, for one small sy
 
 | Issue | Severity | Where | Why it matters | Fix | Verify |
 | --- | --- | --- | --- | --- | --- |
-| `storage_objects.container_id` is null for all 8 live files | High | `reserveUpload` in `src/server/uploads/sessions.ts` inserts objects without `container_id` | `finalizePortalSubmission` loads Drive file ids with `JOIN storage_containers c ON c.id = so.container_id`. That join matches nothing, so the submission mirror's file-id list is empty even though inventories still work through `videos.storage_object_id` | Set `container_id` when the object is stored, in a migration-free update of the insert path. Do not rewrite the live rows without approval | A query of a new local submission shows `container_id` populated. Do not create that submission on the live Drive until approved |
+| `storage_objects.container_id` was null for all 8 live files | High, fixed for new files | `reserveUpload` and `recordChunk` in `src/server/uploads/sessions.ts` | New files now link to the videos, documents, or dataset container for that submission. The live rows for `PL-2026-0001` were not rewritten | Local regression test. A later approved upload would show file ids on the submission mirror |
 | Single-PUT Drive upload is not byte-resumed | Medium | `uploadFromDisk` | A dropped connection during a large video can force a full resend even though Postgres still has the bytes | Use the chunked session for large files | An interrupted PUT resumes from the last confirmed offset |
-| Folder listing stops at 1000 files | Medium | `queryDrive` | A large submission folder can look incomplete | Follow `nextPageToken` | A folder with more than 1000 children returns every name |
+| Folder listing stops at 1000 files | Medium | `queryDrive` | A large submission folder can look incomplete. Leave this for a separate change. It does not fix `container_id` and it should not be mixed into that patch | Follow `nextPageToken` | A folder with more than 1000 children returns every name |
 | Credential rotation not done | Critical | Google Cloud client, `.env.local` | The secret and refresh token were pasted into chat. Testing-mode tokens expire in 7 days | Follow `docs/GOOGLE_CREDENTIAL_ROTATION.md`. Do not paste the new values into chat | `scripts/live-google-check.ts` prints `petlens.app@gmail.com` and no secret |
 
 This audit did not repeat the live upload.
@@ -181,7 +181,7 @@ This is enough. A second queue product, a search cluster, or researcher accounts
 
 ### Code still worth doing before launch
 
-1. Set `storage_objects.container_id` and cover it with a test. High. No live write required.
+1. `storage_objects.container_id` is now set for new files. The eight live files were left null. Backfill them only with approval.
 2. Page through Drive folder listings. Medium.
 3. Resume large single-PUT uploads from the last confirmed byte. Medium.
 4. Verify admin ID tokens locally. High. Needs the admin client id before it can be turned on.

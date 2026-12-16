@@ -7,7 +7,16 @@ Nothing in this repository has been deployed. Pick the host yourself. The applic
 - Web: `docker build --target web -t petlens-web .` then `docker run --env-file` the secret file and `node server.js`. The image listens on `PORT` (default 3000).
 - Worker: `docker build --target worker -t petlens-worker .` then the same env file. The command is `npx tsx src/server/worker.ts`. Set `PETLENS_WORKER_HEALTH_PORT` if you want `GET /health`.
 
-These images were not built here. `docker` is not installed in this workspace.
+These images were not built in this workspace. `docker` is not installed here, so a passing build has not been observed.
+
+```bash
+docker build --target web -t petlens-web .
+docker build --target worker -t petlens-worker .
+docker run --rm --env-file /path/to/secrets.env -e PORT=3000 -p 3000:3000 petlens-web
+docker run --rm --env-file /path/to/secrets.env -e PETLENS_WORKER_HEALTH_PORT=3001 -p 3001:3001 petlens-worker
+```
+
+The secret file stays outside the image. Both containers use the same external `DATABASE_URL`. Run `npm run db:migrate` with `DATABASE_MIGRATE_URL` before the web container serves traffic. Upload chunks stay in Postgres, not in the container disk. Stop a container with `docker stop`. The worker handles SIGTERM and finishes the current batch.
 - Postgres: not in the image. `DATABASE_URL` is the `petlens_app` role. `DATABASE_MIGRATE_URL` is the migration role. Upload chunks live in this database, so the volume must hold in-progress uploads.
 
 Run migrations with `DATABASE_MIGRATE_URL` before starting the web process. The worker and the web process use the same `DATABASE_URL` and the same Google variables.
