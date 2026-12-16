@@ -24,7 +24,7 @@ Decisions use the recommendation column in the architecture document. Consent wo
 
 ## What was not verified
 
-- No live upload to the petlens.app@gmail.com Drive account or the PetLens spreadsheet. The read-only check script exits blocked because the OAuth variables are unset.
+- No live upload to the petlens.app@gmail.com Drive account or the PetLens spreadsheet. On 15 Dec 2026 the five Google names were bound in App Secrets, and the workspace process still had all five unset. The read-only check made no Google call.
 - A 500-row reservation in `tests/scale/batch.test.ts` finished in 945 ms with a 10 MB heap delta. No 500-file browser session, no multi-GB upload, and no production load test.
 - The single-request Drive PUT used for a whole file still does not resume an interrupted transfer. Chunked uploads resume from the last confirmed byte while the server session exists.
 - ffprobe metadata records the tool version when `ffprobe` is installed. It does not rewrite the original file. A full probe of a Drive object needs the file on disk and live Drive.

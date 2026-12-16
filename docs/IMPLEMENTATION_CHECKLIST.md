@@ -43,7 +43,7 @@ Status is for `cursor/production-readiness-e680` after the automated run recorde
 | Sheets mirror is not authoritative | COMPLETE | Finalize test keeps `intake_status = finalized` and queues `sheets.sync` when Sheets returns 500 |
 | Idempotent SUBMISSIONS and inventory | COMPLETE | Second mocked sync does not append another submission row; inventory uses replace plus a trailing clear |
 | Protected tabs never written | COMPLETE | Batch-update bodies in the mirror test do not add OWNER DATA, DOG DATA, CONSENT, or RESPONSES |
-| Live Drive and Sheets | BLOCKED | `scripts/live-google-check.ts` found no OAuth values and made zero Google calls. A foreign sheet header is refused before any write |
+| Live Drive and Sheets | BLOCKED | App Secrets has the five names bound. The workspace process still has all five unset, and the read-only check made zero Google calls on 15 Dec 2026 |
 
 ## Administration, API, and client
 
