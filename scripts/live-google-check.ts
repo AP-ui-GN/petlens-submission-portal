@@ -1,7 +1,12 @@
-const REQUIRED = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_SHEET_ID"] as const;
+import { loadLocalEnv } from "../src/server/env-file";
+import { missingGoogleEnv } from "../src/server/env";
+
+loadLocalEnv();
+
+const REQUIRED = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_SHEET_ID", "GOOGLE_INCOMING_FOLDER_ID"] as const;
 
 async function main() {
-  const missing = REQUIRED.filter((name) => !process.env[name]?.trim());
+  const missing = missingGoogleEnv().filter((name) => (REQUIRED as readonly string[]).includes(name));
   if (missing.length > 0) {
     console.log(JSON.stringify({ status: "BLOCKED", liveCalls: 0, missing }));
     process.exit(2);

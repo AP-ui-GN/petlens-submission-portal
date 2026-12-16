@@ -24,6 +24,17 @@ Set these on the server only. Do not put them in the browser or in the Python cl
 
 `PETLENS_SKIP_DRIVE=1` runs intake without Google. Readiness stays failed until the four values above are set, which is intentional.
 
+## Local testing without publishing
+
+App Secrets are injected into a published app. They are not injected into `next start` or `npm run worker` in this workspace.
+
+1. Copy `.env.local.example` to `.env.local` in the project root. `.env.local` is gitignored.
+2. Open [Apps > App Secrets](https://cursor.com/dashboard/apps/security/secrets).
+3. Paste each saved value into the matching empty line in `.env.local`.
+4. Do not paste those values into chat, and do not commit `.env.local`.
+
+`next start` reads `.env.local` on its own. `npm run worker` reads the same file at startup and does not override variables already set in the process. `/api/health/ready` lists missing names only. `npx tsx scripts/live-google-check.ts` does the same, then makes a read-only Google call when all five names are present.
+
 ## What is still unverified
 
 On 15 Dec 2026 the five names were saved in App Secrets for this app. The server process on `cursor/production-readiness-e680` still had every one of them unset. There is no `.env` file. `npx tsx scripts/live-google-check.ts` exited `BLOCKED` and made no Google call. OAuth, Drive, Sheets, uploads, and the Python download against live files were not run.

@@ -1,7 +1,11 @@
+import { missingGoogleEnv } from "@/server/env";
+import { loadLocalEnv } from "@/server/env-file";
 import { log } from "@/server/log";
 import { workerLoop } from "@/server/jobs/handlers";
 
 async function main() {
+  loadLocalEnv();
+  log("info", "worker.google", { missing: missingGoogleEnv() });
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.on("SIGTERM", stop);
