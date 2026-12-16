@@ -43,7 +43,7 @@ Status is for `cursor/production-readiness-e680` after the automated run recorde
 | Sheets mirror is not authoritative | COMPLETE | Finalize test keeps `intake_status = finalized` and queues `sheets.sync` when Sheets returns 500 |
 | Idempotent SUBMISSIONS and inventory | COMPLETE | Second mocked sync does not append another submission row; inventory uses replace plus a trailing clear |
 | Protected tabs never written | COMPLETE | Batch-update bodies in the mirror test do not add OWNER DATA, DOG DATA, CONSENT, or RESPONSES |
-| Live Drive and Sheets | PARTIAL | Read-only OAuth, Drive folder, and spreadsheet title checks succeeded on 15 Dec 2026. No upload and no sheet write |
+| Live Drive and Sheets | PARTIAL | Synthetic submission `PL-2026-0001` uploaded and synced twice on 15 Dec 2026. Existing protected tabs were unchanged. Production consent, hosting, and deployment remain open |
 
 ## Administration, API, and client
 

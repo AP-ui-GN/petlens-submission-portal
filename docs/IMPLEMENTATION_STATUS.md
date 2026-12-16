@@ -24,7 +24,7 @@ Decisions use the recommendation column in the architecture document. Consent wo
 
 ## What was not verified
 
-- A read-only Google call on 15 Dec 2026 authenticated as petlens.app@gmail.com, found `01 - Incoming Videos` inside `Petlens Dataset`, and opened `Data - PETLENS FORM`. No live upload and no sheet write have been run.
+- On 15 Dec 2026 synthetic submission `PL-2026-0001` was uploaded under `01 - Incoming Videos` and synced to the six reporting tabs. A second sync did not add rows. Protected tabs were unchanged and the videos were not approved.
 - A 500-row reservation in `tests/scale/batch.test.ts` finished in 945 ms with a 10 MB heap delta. No 500-file browser session, no multi-GB upload, and no production load test.
 - The single-request Drive PUT used for a whole file still does not resume an interrupted transfer. Chunked uploads resume from the last confirmed byte while the server session exists.
 - ffprobe metadata records the tool version when `ffprobe` is installed. It does not rewrite the original file. A full probe of a Drive object needs the file on disk and live Drive.

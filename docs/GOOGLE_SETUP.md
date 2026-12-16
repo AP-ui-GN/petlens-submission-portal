@@ -37,7 +37,7 @@ App Secrets are injected into a published app. They are not injected into `next 
 
 ## What is still unverified
 
-On 15 Dec 2026 a read-only call with `.env.local` present succeeded. The token belonged to `petlens.app@gmail.com`. The configured incoming folder is `01 - Incoming Videos` inside `Petlens Dataset`, and the seven numbered sibling folders were listed. The spreadsheet title is `Data - PETLENS FORM`. The tabs returned were `OWNER DATA`, `DOG DATA`, `CONSENT`, and `RESPONSES`. `BATCH SUBMISSIONS` and the reporting tabs were not in that list. No folder was created and no cell was written.
+On 15 Dec 2026 a read-only call authenticated as `petlens.app@gmail.com` and found `01 - Incoming Videos` inside `Petlens Dataset`. After approval, one synthetic submission, `PL-2026-0001`, was created under that folder. Eight files were stored: two `walk.mp4` videos with different stored names, the other videos, `protocol.txt`, `readme.txt`, and `trials.zip`. An unsafe ZIP entry was not stored. Every downloaded file matched its PostgreSQL SHA-256 and size. The six reporting tabs were created because they were missing. A second sync left the row counts unchanged. Column A of `OWNER DATA`, `DOG DATA`, `CONSENT`, `RESPONSES`, and the absent `BATCH SUBMISSIONS` tab did not change. The videos stayed `incoming`. Nothing was moved or deleted.
 
 `.env.local` is what this workspace uses for `next start` and `npm run worker`. The app has not been published.
 
