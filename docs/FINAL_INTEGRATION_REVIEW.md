@@ -36,7 +36,7 @@ Date: 15 Dec 2026, America/New_York. Branch `cursor/production-readiness-e680`. 
 | Usage-permission codes | BLOCKED | Do not treat `not_provided` as granted. Codes are rows in `usage_permission_types` |
 | OAuth client secret rotation | BLOCKED | The secret and refresh token were pasted into chat. Rotate in Google Cloud. Do not paste the new values into chat |
 | OAuth testing-mode expiry | BLOCKED | A refresh token from a Testing consent screen expires after 7 days. Publishing the OAuth app needs approval and Google verification for Drive |
-| Hosting, backups, restore drill | NOT STARTED | No host has been chosen. A restore has not been executed |
+| Hosting, backups, restore drill | PARTIAL | `scripts/restore-drill.sh` restored a copy of `petlens_test` into `petlens_restore_drill`. No host selected. The live database was not overwritten |
 | Shared rate limit | PARTIAL | Production uses `rate_limit_hits` after migration `0012`. Other environments stay in memory |
 | Captcha | BLOCKED | Interface exists. No provider is selected |
 | Admin Google sign-in audience | PARTIAL | Production requires `GOOGLE_OAUTH_CLIENT_ID` or `GOOGLE_ADMIN_AUDIENCE`. Signature is checked by Google's tokeninfo endpoint, not a local JWT library |

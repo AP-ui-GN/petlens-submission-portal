@@ -24,9 +24,9 @@ Each file is staged in `upload_chunks`, then sent to `PL-…/Videos`, `Dataset`,
 
 ## Consent and permissions
 
-Add approved consent by inserting a new `consent_versions` row. The previous row stays. The form records the version id, the body hash, and the acceptance time on `consent_records`. Production create refuses the placeholder label.
+Put the approved wording in a local file and run `CONSENT_FILE=./consent.txt CONSENT_LABEL=YYYY-MM-DD-approved DATABASE_MIGRATE_URL=... npx tsx scripts/insert-consent.ts`. The label must not start with `placeholder`. The script prints the new id and SHA-256, not the wording. The previous version stays. The form records that version id, the body hash, and the acceptance time. Production create refuses a label that starts with `placeholder`.
 
-Permission codes are rows in `usage_permission_types`. `allows_dataset_access` must be false until PetLens says that code grants access. Status `not_provided` stores no code and does not grant access. `unknown` means the value was not supplied. This schema does not have separate denied or limited statuses. A supplied code with `allows_dataset_access = false` is the way to record a restriction.
+Permission codes are rows in `usage_permission_types`. Put one JSON object in a local file and run `PERMISSION_FILE=./permission.json DATABASE_MIGRATE_URL=... npx tsx scripts/insert-permission.ts`. The object needs `code`, `label`, and `disposition` of `granted`, `denied`, or `limited`. Granted sets `allows_dataset_access` true. Denied and limited set it false. A submission status of `not_provided` stores no code and does not grant access. `unknown` means clarification is required. The script does not invent codes.
 
 ## Troubleshooting
 

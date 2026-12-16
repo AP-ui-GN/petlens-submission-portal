@@ -4,8 +4,10 @@ Nothing in this repository has been deployed. Pick the host yourself. The applic
 
 ## Processes
 
-- Web: `docker build --target web` then `node server.js` inside that image. The image listens on `PORT` (default 3000).
-- Worker: `docker build --target worker` then `npx tsx src/server/worker.ts`. Set `PETLENS_WORKER_HEALTH_PORT` if you want `GET /health`.
+- Web: `docker build --target web -t petlens-web .` then `docker run --env-file` the secret file and `node server.js`. The image listens on `PORT` (default 3000).
+- Worker: `docker build --target worker -t petlens-worker .` then the same env file. The command is `npx tsx src/server/worker.ts`. Set `PETLENS_WORKER_HEALTH_PORT` if you want `GET /health`.
+
+These images were not built here. `docker` is not installed in this workspace.
 - Postgres: not in the image. `DATABASE_URL` is the `petlens_app` role. `DATABASE_MIGRATE_URL` is the migration role. Upload chunks live in this database, so the volume must hold in-progress uploads.
 
 Run migrations with `DATABASE_MIGRATE_URL` before starting the web process. The worker and the web process use the same `DATABASE_URL` and the same Google variables.

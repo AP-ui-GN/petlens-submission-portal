@@ -26,7 +26,11 @@ The 15 Dec 2026 synthetic submission `PL-2026-0001` is the live write that was a
 
 ## Scale that was actually run
 
-500 video reservations in one submission: under about 1 second, heap delta under 10 MB, in `tests/scale/batch.test.ts`. Multi-gigabyte uploads, browser batches, and thousands of files were not run.
+500 video reservations in one submission: 875 ms and a 7 MB heap delta in the last full suite, in `tests/scale/batch.test.ts`. Multi-gigabyte uploads, browser batches, and thousands of files were not run.
+
+## Restore drill
+
+`scripts/restore-drill.sh` dumps a source database and restores it into a different database name. On 15 Dec 2026 it restored `petlens_test` into `petlens_restore_drill` and then applied `0013_permission_disposition.sql`. It refuses to restore a database over itself. It was not run against the live application database.
 
 ## Python client
 
