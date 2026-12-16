@@ -1,6 +1,6 @@
 # petlens_dl
 
-Download approved PetLens videos with a PetLens API token. The script does not use Google credentials.
+Download PetLens videos with an API token. The script does not use Google credentials.
 
 ## Install
 
@@ -12,8 +12,21 @@ export PETLENS_API_TOKEN=pl_...
 python3 clients/python/petlens_dl.py --out ./dataset
 ```
 
-`--manifest-only` writes `manifest.json` and does not download bytes.
+## Access
 
-The client joins a relative `/files/...` URL to `PETLENS_API_BASE`, retries HTTP 429 and 5xx, and rejects a file whose bytes do not match the SHA-256 from the API. A missing checksum is reported in the manifest and is not treated as a match.
+`--access dataset` is the default. It requests `review_status=approved`. A dataset user cannot receive unapproved videos even if the flag is changed.
 
-Revoked tokens and grants fail on the next request. The portal checks them when the file is requested, not only when the manifest was created.
+`--access owner` omits that filter. Use it with an owner, admin, or reviewer token when you intentionally want the rows that role is allowed to list. It does not approve anything.
+
+## Behavior
+
+- Relative `/files/...` URLs are joined to `PETLENS_API_BASE`. Absolute URLs are used as given.
+- Bytes are written in 256 KiB chunks. The whole file is not kept in memory.
+- HTTP 429 and 5xx are retried. A checksum or length mismatch is not retried as success.
+- An existing output file is left as it is. A second video with the same original name is saved as `<id>__<name>`.
+- Progress lines go to stderr.
+- `--manifest-only` writes `manifest.json` and does not download bytes.
+
+```bash
+python3 clients/python/test_petlens_dl.py
+```

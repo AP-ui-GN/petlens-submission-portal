@@ -60,11 +60,32 @@ export function roleAllows(role: AdminRole, action: "review" | "link" | "pii" | 
   return matrix[role].includes(action);
 }
 
+export function googleIdTokenProblem(
+  payload: { email?: string; email_verified?: string | boolean; aud?: string; iss?: string; exp?: string | number } | null,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  if (!payload?.email || payload.email_verified === "false" || payload.email_verified === false) return "Google did not confirm this account.";
+  const exp = Number(payload.exp);
+  if (Number.isFinite(exp) && exp * 1000 < Date.now()) return "Google sign-in has expired.";
+  if (payload.iss && payload.iss !== "accounts.google.com" && payload.iss !== "https://accounts.google.com") {
+    return "Google sign-in issuer was not accepted.";
+  }
+  const audiences = (env.GOOGLE_ADMIN_AUDIENCE ?? env.GOOGLE_OAUTH_CLIENT_ID ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (env.PETLENS_ENV === "production" && audiences.length === 0) return "Google sign-in audience is not configured.";
+  if (audiences.length > 0 && !audiences.includes(payload.aud ?? "")) return "Google sign-in audience was not accepted.";
+  return null;
+}
+
 async function emailFromGoogleToken(idToken: string, fetchImpl: typeof fetch) {
   const response = await fetchImpl(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
-  const payload = (await response.json().catch(() => null)) as { email?: string; email_verified?: string } | null;
-  if (!response.ok || !payload?.email || payload.email_verified === "false") throw new Error("Google did not confirm this account.");
-  return payload.email;
+  const payload = (await response.json().catch(() => null)) as { email?: string; email_verified?: string | boolean; aud?: string; iss?: string; exp?: string | number } | null;
+  if (!response.ok) throw new Error("Google did not confirm this account.");
+  const problem = googleIdTokenProblem(payload);
+  if (problem) throw new Error(problem);
+  return payload?.email ?? "";
 }
 
 export function sessionCookie(sessionId: string, csrf: string) {

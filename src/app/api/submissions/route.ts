@@ -7,7 +7,8 @@ import { readGoogleConfig, connectionCheck, type SubmitResponse } from "@/server
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
-import { rateLimit } from "@/server/rate-limit";
+import { enforceRateLimit } from "@/server/rate-limit";
+import { captchaAllows } from "@/server/security/captcha";
 import { createResearchSubmission, finalizePortalSubmission, prepareDriveTree } from "@/server/services/submissions";
 import { updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
 import { authorizeSubmission } from "@/server/services/submissions";
@@ -67,9 +68,11 @@ async function handleJson(request: Request) {
   try {
     if (intent === "create") {
       if (!record.success) return NextResponse.json(failure("Researcher information is incomplete. Nothing was saved."), { status: 400 });
-      if (!rateLimit(`create:${clientIp(request)}`, 30, 60_000)) {
+      if (!(await enforceRateLimit(`create:${clientIp(request)}`, 30, 60_000))) {
         return NextResponse.json(failure("Too many submission requests. Wait a moment and try again."), { status: 429 });
       }
+      const captcha = await captchaAllows(typeof body.captchaToken === "string" ? body.captchaToken : undefined);
+      if (!captcha.ok) return NextResponse.json(failure("The abuse check did not pass. Nothing was saved."), { status: 400 });
       const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
       const consentVersionId = typeof body.consentVersionId === "number" ? body.consentVersionId : Number(body.consentVersionId);
       const consentBodySha256 = typeof body.consentBodySha256 === "string" ? body.consentBodySha256 : "";
