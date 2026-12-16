@@ -37,9 +37,9 @@ App Secrets are injected into a published app. They are not injected into `next 
 
 ## What is still unverified
 
-On 15 Dec 2026 the five names were saved in App Secrets for this app. The server process on `cursor/production-readiness-e680` still had every one of them unset. There is no `.env` file. `npx tsx scripts/live-google-check.ts` exited `BLOCKED` and made no Google call. OAuth, Drive, Sheets, uploads, and the Python download against live files were not run.
+On 15 Dec 2026 a read-only call with `.env.local` present succeeded. The token belonged to `petlens.app@gmail.com`. The configured incoming folder is `01 - Incoming Videos` inside `Petlens Dataset`, and the seven numbered sibling folders were listed. The spreadsheet title is `Data - PETLENS FORM`. The tabs returned were `OWNER DATA`, `DOG DATA`, `CONSENT`, and `RESPONSES`. `BATCH SUBMISSIONS` and the reporting tabs were not in that list. No folder was created and no cell was written.
 
-App Secrets are delivered to a published app. This workspace was not published, because deployment was not approved. Until the same names are present in the process that runs `next start` and `npm run worker`, the portal stays on `PETLENS_SKIP_DRIVE`.
+`.env.local` is what this workspace uses for `next start` and `npm run worker`. The app has not been published.
 
 The mirror reads a reporting tab before it writes. If that tab already has a header that does not match the portal header, the sync stops and leaves the tab unchanged. Rows whose id is not in PostgreSQL are kept. Blank trailing rows, or leftover copies of rows just rewritten, are the only cells cleared.
 

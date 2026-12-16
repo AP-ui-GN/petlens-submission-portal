@@ -43,7 +43,7 @@ Status is for `cursor/production-readiness-e680` after the automated run recorde
 | Sheets mirror is not authoritative | COMPLETE | Finalize test keeps `intake_status = finalized` and queues `sheets.sync` when Sheets returns 500 |
 | Idempotent SUBMISSIONS and inventory | COMPLETE | Second mocked sync does not append another submission row; inventory uses replace plus a trailing clear |
 | Protected tabs never written | COMPLETE | Batch-update bodies in the mirror test do not add OWNER DATA, DOG DATA, CONSENT, or RESPONSES |
-| Live Drive and Sheets | BLOCKED | App Secrets has the five names bound. The workspace process still has all five unset, and the read-only check made zero Google calls on 15 Dec 2026 |
+| Live Drive and Sheets | PARTIAL | Read-only OAuth, Drive folder, and spreadsheet title checks succeeded on 15 Dec 2026. No upload and no sheet write |
 
 ## Administration, API, and client
 
