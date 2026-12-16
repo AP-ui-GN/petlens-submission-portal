@@ -1,12 +1,10 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
-import { Readable } from "node:stream";
+import { open, stat } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import type { GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { googleJson } from "@/server/google/http";
-import { uploadDriveRange } from "@/server/google/ranges";
+import { queryDriveOffset, uploadDriveRange } from "@/server/google/ranges";
 import { storedObjectName } from "@/server/storage/naming";
 import type { ChunkResult, ContainerRef, ObjectInfo, ObjectRef, StorageProvider } from "@/server/storage/provider";
 
@@ -265,19 +263,62 @@ export async function deleteDriveFile(token: string, fileId: string, fetchImpl: 
   if (!response.ok) throw new SubmissionNotSaved("Drive did not remove the empty submission folder.");
 }
 
+const DRIVE_UPLOAD_CHUNK = 256 * 1024;
+
+export function sessionDriveUploader(token: string, fetchImpl: typeof fetch) {
+  return {
+    name: "gdrive",
+    async beginUpload(req: { container: { id: string }; storedName: string; size: number; mimeType: string; tags: Record<string, string> }) {
+      return { providerState: await startResumable(token, req.container.id, req.storedName, req.mimeType, req.size, req.tags, fetchImpl) };
+    },
+    async uploadChunk(req: { providerState: string; offset: number; bytes: Uint8Array; total: number }) {
+      const pushed = await uploadDriveRange(req.providerState, req.offset, req.offset + req.bytes.byteLength - 1, req.total, req.bytes, fetchImpl);
+      if (!pushed.fileId) return { status: "more" as const, nextOffset: pushed.uploadedBytes };
+      return {
+        status: "complete" as const,
+        nextOffset: pushed.uploadedBytes,
+        object: { ref: { provider: "gdrive", id: pushed.fileId }, size: pushed.uploadedBytes },
+      };
+    },
+  };
+}
+
 async function uploadFromDisk(token: string, parentId: string, name: string, diskPath: string, mime: string, fetchImpl: typeof fetch) {
   const size = (await stat(diskPath)).size;
   const location = await startResumable(token, parentId, name, mime, size, {}, fetchImpl);
-  const body = Readable.toWeb(createReadStream(diskPath, { highWaterMark: 64 * 1024 })) as ReadableStream;
-  const uploaded = await fetchImpl(location, {
-    method: "PUT",
-    headers: { "content-length": String(size), "content-type": mime },
-    body,
-    duplex: "half",
-  } as RequestInit);
-  const payload = (await uploaded.json().catch(() => null)) as { id?: string } | null;
-  if (!uploaded.ok || !payload?.id) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
-  return payload.id;
+  const file = await open(diskPath, "r");
+  try {
+    let offset = 0;
+    let failures = 0;
+    while (offset < size) {
+      const length = Math.min(DRIVE_UPLOAD_CHUNK, size - offset);
+      const buffer = Buffer.alloc(length);
+      const read = await file.read(buffer, 0, length, offset);
+      if (read.bytesRead !== length) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+      try {
+        const pushed = await uploadDriveRange(location, offset, offset + length - 1, size, buffer, fetchImpl);
+        if (pushed.uploadedBytes < offset) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+        if (!pushed.fileId && pushed.uploadedBytes === offset) {
+          failures += 1;
+          if (failures > 2) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+          continue;
+        }
+        failures = 0;
+        offset = pushed.uploadedBytes;
+        if (pushed.fileId) return pushed.fileId;
+      } catch (error) {
+        failures += 1;
+        if (failures > 2) {
+          if (error instanceof SubmissionNotSaved) throw error;
+          throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+        }
+        offset = await queryDriveOffset(location, size, fetchImpl);
+      }
+    }
+  } finally {
+    await file.close();
+  }
+  throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
 }
 
 async function startResumable(

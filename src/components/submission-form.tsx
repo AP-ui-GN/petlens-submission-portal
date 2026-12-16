@@ -7,6 +7,7 @@ import { DogPanel, type DogDraft } from "@/components/dog-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { assignFileKey, fileFingerprint, readFileKeyMap } from "@/lib/file-keys";
 import { isSubmissionPublicId } from "@/lib/ids";
 import { formatFileSize } from "@/lib/files";
 import { notesSchema } from "@/lib/notes";
@@ -90,17 +91,11 @@ export function SubmissionForm() {
   }
 
   function fileClientKey(file: File, entryName: string, taken: Set<string>) {
-    const fingerprint = `${file.name}:${file.size}:${file.lastModified}:${entryName}`;
-    const raw = sessionStorage.getItem("petlens-file-keys");
-    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-    let key = map[fingerprint];
-    if (!key || taken.has(key)) {
-      key = crypto.randomUUID();
-      if (!map[fingerprint]) map[fingerprint] = key;
-    }
-    taken.add(key);
-    sessionStorage.setItem("petlens-file-keys", JSON.stringify(map));
-    return key;
+    const assigned = assignFileKey(readFileKeyMap(sessionStorage.getItem("petlens-file-keys")), fileFingerprint(file, entryName), taken, () =>
+      crypto.randomUUID(),
+    );
+    sessionStorage.setItem("petlens-file-keys", JSON.stringify(assigned.map));
+    return assigned.key;
   }
 
   async function addResearchFiles(list: File[]) {

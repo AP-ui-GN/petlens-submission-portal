@@ -11,11 +11,11 @@ import type { FileOutcome } from "@/lib/upload-session";
 import type { GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
-import { findSubmissionFolder, storeDriveFile } from "@/server/storage/adapters/google-drive";
+import { findSubmissionFolder, sessionDriveUploader } from "@/server/storage/adapters/google-drive";
 import { authorizeSubmission, prepareDriveTree } from "@/server/services/submissions";
 import { receiveStagedFile } from "@/server/uploads/incoming";
-import { recordChunk, reserveUpload } from "@/server/uploads/sessions";
-import { hashStaged, materializeStaged, stageLocalFile } from "@/server/uploads/staging";
+import { getUpload, reserveUpload } from "@/server/uploads/sessions";
+import { materializeStaged, pushStagedBytes, stageLocalFile } from "@/server/uploads/staging";
 import { extractArchive, fileStartsWithZipMagic } from "@/server/uploads/extract-zip";
 import { entryClientKeys } from "@/server/uploads/zip-identity";
 
@@ -59,6 +59,10 @@ export async function uploadOneFile(input: {
   const containers = await containerMap(access.id);
   const folderId = containers.root ?? (await findSubmissionFolder(token, submissionId, fetchImpl));
   if (!folderId) throw new SubmissionNotSaved("The submission folder is missing. Nothing was saved.");
+  const finished = await getUpload(received.sessionId);
+  if (finished?.driveFileId && finished.storageStatus === "uploaded" && fileExtension(received.filename) !== ".zip") {
+    return { submissionId, ok: true, files: [{ name: received.filename, ok: true, fileId: finished.driveFileId, size: finished.size }] };
+  }
   const directory = await mkdtemp(path.join(tmpdir(), "petlens-cache-"));
   try {
     const cached = path.join(directory, "staged.bin");
@@ -138,19 +142,21 @@ async function storeNamedFile(
     mimeType: mime,
     maxSubmissionBytes: context.limits.maxSubmissionBytes,
   });
-  const digest = await hashFile(diskPath);
   if (session.driveFileId) {
     const previous = await storedSha(session.storageObjectId);
+    const digest = await hashFile(diskPath);
     if (previous && !previous.equals(digest)) {
       throw new SubmissionNotSaved("This file already has different bytes. Nothing was replaced.");
     }
     return session.driveFileId;
   }
   if (session.uploadedBytes < session.size) await stageLocalFile(session.id, diskPath);
-  const stagedDigest = (await hashStaged(session.id)) ?? digest;
-  const fileId = await storeDriveFile(token, folderId, name, diskPath, mime, fetchImpl, session.storedName ?? undefined);
-  await recordChunk(session.id, session.size, fileId, stagedDigest);
-  return fileId;
+  const pushed = await pushStagedBytes({
+    sessionId: session.id,
+    provider: sessionDriveUploader(token, fetchImpl),
+    containerId: folderId,
+  });
+  return pushed.fileId;
 }
 
 async function storeArchive(

@@ -52,10 +52,12 @@ export async function probeVideo(videoId: number, runner: typeof runFfprobe = ru
       [videoId, probed.version, JSON.stringify(probed.raw)],
     );
   } catch (error) {
+    const message = error instanceof Error ? error.message : "ffprobe failed";
     await getPool().query(
       `UPDATE video_technical_metadata SET status = 'failed', last_error = $2 WHERE video_id = $1`,
-      [videoId, error instanceof Error ? error.message : "ffprobe failed"],
+      [videoId, message],
     );
+    throw error;
   }
 }
 

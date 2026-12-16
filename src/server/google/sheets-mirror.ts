@@ -3,6 +3,7 @@ import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { assertManagedTab, submissionRow, upsertSubmissionRow } from "@/server/google/submit";
 import { googleJson } from "@/server/google/http";
+import { withSessionLock } from "@/server/db/lock";
 import { getPool } from "@/server/db/pool";
 
 const MIRROR_TABS = INVENTORY_TABS;
@@ -11,8 +12,7 @@ export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof 
   for (const tab of MIRROR_TABS) assertManagedTab(tab);
   const token = await requestAccessToken(config, fetchImpl);
   await assertPetLensAccount(token, fetchImpl);
-  await getPool().query("SELECT pg_advisory_lock(814202)");
-  try {
+  await withSessionLock(814202, async () => {
     const sheets = await spreadsheetSheets(token, config.sheetId, fetchImpl);
     const titles = sheets.map((sheet) => sheet.title);
     for (const tab of MIRROR_TABS) {
@@ -33,9 +33,11 @@ export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof 
       `UPDATE sheet_sync_state SET status = 'synced', synced_version = desired_version, last_synced_at = now(), last_error = NULL
        WHERE status <> 'synced'`,
     );
-  } finally {
-    await getPool().query("SELECT pg_advisory_unlock(814202)");
-  }
+  });
+}
+
+export function inventoryFilterRange(sheetId: number, columns: number) {
+  return { sheetId, startRowIndex: 0, startColumnIndex: 0, endColumnIndex: columns };
 }
 
 type SheetMeta = { id?: number; title: string };
@@ -117,7 +119,7 @@ function formatRequests(sheet: SheetMeta, managed: boolean) {
     },
     {
       setBasicFilter: {
-        filter: { range: { sheetId: sheet.id, startRowIndex: 0, startColumnIndex: 0, endRowIndex: 1000, endColumnIndex: columns } },
+        filter: { range: inventoryFilterRange(sheet.id, columns) },
       },
     },
     {

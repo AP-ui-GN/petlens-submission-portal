@@ -1,39 +1,35 @@
 # Final production audit
 
-Date: 15 Dec 2026, America/New_York. Branch `cursor/production-readiness-e680`. PR #5 is open and unmerged. This pass did not deploy, did not write to Drive or Sheets, and did not change `PL-2026-0001`.
+Date: 15 Dec 2026, America/New_York. Branch `cursor/production-readiness-e680`. PR #5 is open and unmerged. This pass inspected the code, fixed the defects listed below, and ran the full automated suite twice. It did not deploy, did not write to Drive or Sheets, and did not change `PL-2026-0001`.
+
+Earlier reviews remain in `docs/PR2_INDEPENDENT_AUDIT.md`, `docs/FINAL_INTEGRATION_REVIEW.md`, and `docs/SECURITY_REVIEW.md`. The test table is `docs/FINAL_TEST_RESULTS.md`. The blocker list is `docs/REMAINING_PRODUCTION_BLOCKERS.md`.
 
 ## 1. Verdict
 
 **NOT READY FOR PRODUCTION.**
 
-New files can be linked to the right submission folder, Drive listings follow page tokens, and admin ID tokens are checked locally. The portal still needs approved consent text, real permission codes, a rotated OAuth secret, a hosting choice, and a Docker build on a machine that has Docker. One eight-file live submission is not an institutional launch.
+The intake path can reserve a thousand distinct files, reject a bad ZIP, resume a dropped disk chunk, and keep a completed video from being uploaded twice. That was shown with mocks and a disposable database. It was not shown in a browser, against live Drive, or at the size a university would send. Consent text, permission codes, credential rotation, hosting, and both Docker images are still open.
 
-## 2. Verified in this pass
+## 2. What was inspected
 
-| Item | Result |
-| --- | --- |
-| Container link for new files | `reserveUpload` sets `container_id` after the upload session exists. Videos use `videos`, documents use `documents`, ZIP archives use `dataset`. `recordChunk` fills the link if it is still null, including when the folder row is inserted after the reservation. A completed retry does not create a second row. A failed upload has no Drive file id. Migration `0014` rejects a container from another submission. It does not rewrite existing rows |
-| Submission mirror | The mirror reads `provider_object_id` through `storage_objects.container_id`. The regression test covers two files named `walk.mp4`, a document, a ZIP, a failure, a retry, and that query |
-| Drive pagination | `queryDrive` follows `nextPageToken`, drops duplicate file ids, stops on a repeated page token, and refuses a listing that still has a page token after 20 pages. HTTP 429 and 5xx still use the existing retry. No live Drive call was added |
-| Historical backfill | Dry run only. 8 matches, 0 problems, 0 rows with a container already set, 0 updated. See section 4 |
-| `npm test` | 70 passed, 0 failed |
-| Python client | 7 passed, against a local HTTP server |
-| Lint, typecheck, `npm run build` | Passed |
-| Docker | `docker` is not installed here. Neither image was built |
+Frontend form, upload sessions, chunk staging, ZIP extraction, Drive adapter, Sheets mirror, worker, admin sign-in, Postgres migrations `0001` through `0014`, and the automated tests. The live database `petlens_google_test` was only counted: eight `storage_objects` rows for `PL-2026-0001` still have a null `container_id`.
 
-The live submission from earlier on 15 Dec 2026 remains `PL-2026-0001` in `petlens_google_test`. Its eight `container_id` values are still null.
+## 3. Defects fixed in this pass
 
-## 3. Review findings
+| Defect | Fix | Test |
+| --- | --- | --- |
+| Sheet sync took `pg_advisory_lock` and `pg_advisory_unlock` through `pool.query`, so the lock and the unlock could land on different connections and the lock could stick | `withSessionLock` holds one pooled client for both | `tests/db/lock.test.ts` |
+| Reporting-tab filters stopped at row 1,000 | The filter range no longer sets `endRowIndex` | `tests/sheets/filter-range.test.ts` |
+| Two files with the same name, size, and timestamp shared one resume key, and the second key was not saved | Each file gets its own key, and both keys are stored | `tests/uploads/file-keys.test.ts` |
+| `uploadFromDisk` sent the whole file in one PUT | It now sends 256 KiB chunks and, after a failed chunk, asks Drive for the confirmed offset | `tests/drive-upload.test.ts` |
+| A stored video uploaded again opened another Drive session, and a repeat with different bytes could be confused with an empty staged file | A completed non-ZIP returns the existing file id. Different bytes are rejected. ZIP retries still go through extraction | `tests/uploads/stored-retry.test.ts` |
+| A failed ffprobe was stored and then swallowed, so the job was marked succeeded | The probe error is recorded and then raised so the job can retry | `tests/jobs/recover.test.ts` |
 
-No defect turned up in the new-file container link. The trigger checks that some upload session for that storage object belongs to the container's submission. It does not also check the folder kind. The application and the backfill script do that check. A folder listing that exceeds 20 pages now fails instead of stopping at 1,000 names.
+Multipart ZIP and video storage now goes through the staged chunk uploader instead of a one-shot Drive PUT. The ZIP identity test still passes: two entries named `walk.mp4` keep different checksums and different Drive ids.
 
-`petlens_google_test` has migrations only through `0011`. The unit-test database has `0014`. The backfill script refuses to apply until `reject_cross_submission_container` exists, so it will not update that database until `0014` is applied there. Applying `0014` adds an index and a trigger. It does not set `container_id`. This pass did not apply it.
+## 4. Historical backfill
 
-`uploadFromDisk` still sends a finished file in one PUT. A dropped connection during that PUT is not resumed from the last Drive byte. Chunk uploads restage from Postgres. That remains a medium gap for a very large single file.
-
-## 4. Historical backfill preview
-
-Database: `petlens_google_test`. Submission `PL-2026-0001`, internal submission id 1. Every stored file has one upload session and exactly one candidate container. No non-null `container_id` would be overwritten, because the update requires `container_id IS NULL` and the apply path rolls back unless the row count matches this preview.
+Not run. The earlier dry run, which this pass did not repeat as a write, mapped the eight `PL-2026-0001` files as follows. A count during this pass still shows eight null container ids.
 
 | Object id | File | Session kind | Container id | Container kind |
 | --- | --- | --- | --- | --- |
@@ -46,9 +42,9 @@ Database: `petlens_google_test`. Submission `PL-2026-0001`, internal submission 
 | 7 | gait.mp4 | video | 2 | videos |
 | 8 | readme.txt | document | 4 | documents |
 
-`scripts/backfill-container-ids.ts` prints this plan and updates nothing unless both `BACKFILL_APPLY=1` and `BACKFILL_SUBMISSION=PL-2026-0001` are set. It runs in one transaction, locks the rows, and rolls back if the count changes or migration `0014` is missing. It was not applied.
+`scripts/backfill-container-ids.ts` updates nothing unless `BACKFILL_APPLY=1` and `BACKFILL_SUBMISSION=PL-2026-0001`. It also refuses to apply until migration `0014` is present. `petlens_google_test` stops at `0011`. Do not apply either change until you approve it.
 
-Rollback, only after an approved apply, and only while those pairs are unchanged:
+Rollback after an approved apply, only while those pairs are unchanged:
 
 ```sql
 BEGIN;
@@ -59,70 +55,42 @@ WHERE (id, container_id) IN ((1, 2), (2, 2), (3, 2), (4, 2), (5, 4), (6, 3), (7,
 COMMIT;
 ```
 
-Wait for explicit approval before either applying migration `0014` on `petlens_google_test` or setting `BACKFILL_APPLY`.
+## 5. Upload, Drive, and Sheets
 
-## 5. Security
+New browser uploads use 256 KiB-aligned chunks. The server stores each chunk in `upload_chunks` before acknowledging it. Disk uploads used by the multipart path now use the same staged uploader, so a completed file keeps its Drive session instead of starting another one.
 
-Completed in this pass:
+`queryDrive` follows page tokens up to 20 pages and then fails instead of silently stopping at 1,000 names. Folder creation still looks up `Petlens Dataset` and `01 - Incoming Videos` and stops if either is missing. It does not create a replacement root. It also does not move files into `02 - Approved Videos`, `03 - Rejected Videos`, or `04 - Dataset Information`.
 
-- Admin ID tokens are verified with `jose` against `https://www.googleapis.com/oauth2/v3/certs`. RS256 only. Issuer must be `accounts.google.com` or `https://accounts.google.com`. Expiry is required. `email_verified` must be true. Audience must match `GOOGLE_ADMIN_AUDIENCE` or `GOOGLE_OAUTH_CLIENT_ID`. Production refuses to start a Google sign-in when both are empty. Tests use a local key. They do not call Google.
-- Sessions are found by the SHA-256 primary key and ignored after `expires_at`. Sign-out sets `expires_at` to now. The session and CSRF cookies are `HttpOnly`. In production they are also `Secure`.
-- Admin sign-in allows 20 attempts a minute for each client address. Uploads and submission creates were already limited. Magic-byte checks and size limits remain.
-- API tokens are looked up by their stored prefix, then compared with a timing-safe hash.
-- Logs redact database URLs, `GOCSPX-` values, bearer tokens, and refresh-token prefixes. Migration failures go through that logger.
+The mirror writes `SUBMISSIONS`, `VIDEO INVENTORY`, `DOCUMENT INVENTORY`, `DOG INVENTORY`, `DOG ENTRIES`, and `ARCHIVE INVENTORY`. It updates an existing submission row. It refuses a tab whose header does not match. Protected tabs are not in that list. PostgreSQL stays authoritative. A failed sync leaves the submission finalized and the job can be retried. These statements are from mocked tests, not a new live spreadsheet write.
 
-Still open:
+`DOG INVENTORY` still has no submission id. That header was not changed.
 
-| Issue | Severity | What is left |
-| --- | --- | --- |
-| OAuth client secret and refresh token were pasted into chat | Critical | Rotate them in Google Cloud. Update the local secret store. Do not paste the new values here |
-| Consent screen remains in Testing | Critical | The refresh token expires in seven days until you choose verification or accept that limit |
-| Admin audience may be the Drive client | High | Set `GOOGLE_ADMIN_AUDIENCE` if admin sign-in uses a different OAuth client. A live login has not been tested |
-| Captcha is off | Medium | Set Turnstile only after you choose it |
-| Trusted proxy | Medium | Set `PETLENS_TRUST_PROXY=1` only when the proxy overwrites `X-Forwarded-For` and `X-Forwarded-Host` |
-| No separate metrics product | Low | Use the health URLs and the JSON logs. Do not add a monitoring service for launch |
+## 6. Database and worker
 
-## 6. Deployment
+Migrations run in order on the disposable test database at the start of `npm test`. Submission, video, document, and storage-object ids are generated per row. The 1,000-row reservation created 1,000 videos, 1,000 storage objects, and 1,000 stored names, including repeated original filenames. Two parallel reservations stayed on their own submissions.
 
-`docs/PRODUCTION_DEPLOYMENT_GUIDE.md` covers the web image, the worker image, Postgres, environment variables, Google OAuth, HTTPS, disk and database storage, migrations, backup and restore, deploy and rollback, and health checks.
+Migration `0014` rejects a container from another submission. The worker requeues a lock older than 15 minutes. A failed probe is no longer marked succeeded. Jobs use `FOR UPDATE SKIP LOCKED`.
 
-The worker image can run `npx tsx src/server/db/migrate.ts`. The web image cannot. `.dockerignore` excludes `.env` and `.env.local` from the build context. Docker was not run here because the `docker` command is not installed.
+## 7. Security
 
-## 7. Testing
+Admin ID tokens are checked locally with `jose`: RS256, Google issuer, expiry, verified email, and audience. Sessions are looked up by hash. Sign-out expires the row. Cookies are `HttpOnly`, and `Secure` in production. Sign-in is rate limited. Logs redact database URLs and credential-shaped values. ZIP path checks and the origin check are covered by tests.
 
-| Test | Result |
-| --- | --- |
-| `npm test` | 70 passed, 0 failed, about 118 seconds |
-| Python client | 7 passed |
-| Lint, typecheck, production build | Passed |
-| Live Drive and Sheets | Not repeated. `PL-2026-0001` was not modified |
-| 100, 500, or 1,000 real video uploads | Not run. The 500-row test inserts database rows only |
-| Docker build | Not run |
+`npm audit` reports one low esbuild advisory about the development server on Windows. No high or critical advisory was reported.
 
-`docs/SCALE_TEST_PLAN.md` separates those synthetic cases from a later Google run. The Google run needs a disposable folder and spreadsheet and your approval. It must not reuse `PL-2026-0001`.
+A live admin login was not run. The OAuth secret in chat has not been rotated.
 
-## 8. External checklist
+## 8. Verification
 
-These are yours. Do not paste secrets into the repository or into chat.
+Both passes, after the last code change, at about 11:34 PM and 11:37 PM America/New_York:
 
-1. Approved consent wording. Then `scripts/insert-consent.ts` can install it. The script refuses a `placeholder` label.
-2. Real usage permission codes, and whether each is granted, denied, or limited. `scripts/insert-permission.ts` will not invent one.
-3. Rotate the OAuth client secret in Google Cloud.
-4. Create a new refresh token for `petlens.app@gmail.com` and store it locally.
-5. Decide whether the OAuth consent screen stays in Testing or goes through Google verification.
-6. Choose a production host.
-7. Build both Docker targets on a machine with Docker: `docker build --target web` and `docker build --target worker`.
-8. Decide whether to enable Turnstile. Leave it unset until then.
-9. Set `GOOGLE_ADMIN_AUDIENCE` if the admin ID token is not minted by the Drive OAuth client.
+- `npx tsc --noEmit`: passed
+- `npm run lint`: passed
+- `npm test`: 78 passed, 0 failed
+- `python3 clients/python/test_petlens_dl.py`: 7 passed
+- `npm run build`: passed
 
-## 9. Next actions
+Docker was not built. `docker` is not installed. No browser runner exists in the repository, so the form was not clicked through at 100, 500, or 1,000 files.
 
-1. You rotate the OAuth secret and refresh token, then run `scripts/live-google-check.ts` locally. That check should print the account email and no secret.
-2. You approve or decline the eight-row backfill. If you approve it, apply migrations through `0014` on `petlens_google_test` first, then run the script with `BACKFILL_APPLY=1` and `BACKFILL_SUBMISSION=PL-2026-0001`.
-3. You supply consent text and permission codes.
-4. You choose a host and build both images there.
-5. Run the synthetic scale cases, then a Google scale test only against a disposable folder and sheet.
-
-## 10. Verdict
+## 9. Verdict
 
 **NOT READY FOR PRODUCTION.**
