@@ -309,9 +309,28 @@ async function startResumable(
 }
 
 async function queryDrive(token: string, query: string, fetchImpl: typeof fetch) {
-  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,size,md5Checksum,appProperties)&pageSize=1000`;
-  const payload = await googleJson<{ files?: DriveFile[] }>(fetchImpl, url, token);
-  return payload.files ?? [];
+  const files: DriveFile[] = [];
+  const seenIds = new Set<string>();
+  const seenTokens = new Set<string>();
+  let pageToken = "";
+  do {
+    if (pageToken) {
+      if (seenTokens.has(pageToken)) break;
+      seenTokens.add(pageToken);
+    }
+    const url =
+      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}` +
+      "&fields=nextPageToken,files(id,name,mimeType,size,md5Checksum,appProperties)&pageSize=1000" +
+      (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
+    const payload = await googleJson<{ files?: DriveFile[]; nextPageToken?: string }>(fetchImpl, url, token);
+    for (const file of payload.files ?? []) {
+      if (!file.id || seenIds.has(file.id)) continue;
+      seenIds.add(file.id);
+      files.push(file);
+    }
+    pageToken = payload.nextPageToken ?? "";
+  } while (pageToken);
+  return files;
 }
 
 function escapeDriveQuery(value: string) {

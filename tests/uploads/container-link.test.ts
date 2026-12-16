@@ -134,6 +134,27 @@ describe("storage container linkage", () => {
     assert.equal(new Set(storedNames.rows.map((row) => row.stored_name)).size, 2);
   });
 
+  it("links the file when the folder row appears after the reservation", async () => {
+    await resetDatabase();
+    const created = await sampleSubmission("container-late");
+    const key = crypto.randomUUID();
+    const reserved = await reserveUpload({
+      submissionId: created.submissionId,
+      clientFileKey: key,
+      name: "late.mp4",
+      relativePath: "late.mp4",
+      category: "video",
+      size: 6,
+      mimeType: "video/mp4",
+      maxSubmissionBytes: 1000,
+    });
+    assert.equal((await linkedFolder(key))?.provider_container_id, null);
+    await addContainers(created.submissionId);
+    await recordChunk(reserved.id, 6, "drive-late", Buffer.from("late"));
+    assert.equal((await linkedFolder(key))?.provider_container_id, "videos-folder");
+    assert.equal((await linkedFolder(key))?.provider_object_id, "drive-late");
+  });
+
   it("does not attach a folder that belongs to another submission", async () => {
     await resetDatabase();
     const created = await sampleSubmission("container-guard");
