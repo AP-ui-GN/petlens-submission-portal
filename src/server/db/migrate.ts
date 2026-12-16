@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { getMigratePool } from "@/server/db/pool";
+import { log } from "@/server/log";
 
 export async function migrate(directory = path.join(process.cwd(), "migrations")) {
   const pool = getMigratePool();
@@ -46,7 +47,7 @@ if (process.argv[1]?.endsWith("migrate.ts")) {
   migrate()
     .then(() => process.exit(0))
     .catch((error) => {
-      console.error(error);
+      log("error", "migrate.failed", { error: error instanceof Error ? error.message : "migration failed" });
       process.exit(1);
     });
 }

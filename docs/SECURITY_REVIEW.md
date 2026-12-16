@@ -18,9 +18,9 @@ Reviewed on the production-readiness branch against the code and the automated t
 
 ## Issues that remain
 
-- Rate limiting is in memory in one process. A second instance does not share the counter.
-- Admin session lookup hashes the presented token and compares it in SQL, which is sound, but a deployment with a very large session table scans that table. An index on `token_hash` already exists.
-- Google sign-in uses tokeninfo and does not check the token audience in this codebase. Set `GOOGLE_OAUTH_CLIENT_ID` and treat audience checking as follow-up work before production admin login.
+- Outside production, rate limiting is in memory in one process. `PETLENS_ENV=production` uses `rate_limit_hits` and fails closed if that table errors. Admin sign-in is limited to 20 attempts a minute per client address.
+- Admin sessions are stored as a SHA-256 hash in `admin_sessions.id_hash`, which is the primary key. A lookup uses that hash and ignores an expired row. Sign-out sets `expires_at` to now. The runtime role cannot delete the row.
+- Google ID tokens are verified locally with `jose` against Google's published RS256 keys. The token is not sent to `tokeninfo`. Production rejects a token when `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_ADMIN_AUDIENCE` are both empty. A live admin login with a real Google account has not been run.
 - There is no CAPTCHA. Dev password login exists only when `PETLENS_ADMIN_DEV_LOGIN=1` and the environment is not production.
 - The local migrate script sets the `petlens_app` password when `PETLENS_ENV` is not production. Production must set that password outside the repository.
 - The whole-file Drive upload is one PUT. A network failure in the middle of that PUT is not byte-resumed. Chunked uploads restage from PostgreSQL.

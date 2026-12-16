@@ -11,6 +11,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
 ENV NODE_ENV=production
+# This image can apply migrations before the web process starts:
+# docker run --rm --env-file /path/to/secrets.env petlens-worker npx tsx src/server/db/migrate.ts
 CMD ["npx", "tsx", "src/server/worker.ts"]
 
 FROM node:22-bookworm-slim AS web
@@ -21,6 +23,7 @@ WORKDIR /app
 COPY --from=build /app/.next/standalone ./
 COPY --from=build /app/.next/static ./.next/static
 COPY --from=build /app/migrations ./migrations
+# The web image does not include the TypeScript migrator. Apply migrations with the worker image.
 ENV NODE_ENV=production
 ENV PORT=3000
 EXPOSE 3000

@@ -50,8 +50,18 @@ export default async function AdminPage({
   const csrf = cookieStore.get("petlens_csrf")?.value ?? "";
   return (
     <main className="mx-auto max-w-5xl px-6 py-12">
-      <h1 className="text-2xl font-semibold text-navy">Submissions</h1>
-      <p className="mt-2 text-sm text-muted">Role {admin.role}. Approval stays a manual decision.</p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold text-navy">Submissions</h1>
+          <p className="mt-2 text-sm text-muted">Role {admin.role}. Approval stays a manual decision.</p>
+        </div>
+        <form method="post" action="/api/admin/session/logout">
+          <input type="hidden" name="csrf" value={csrf} />
+          <button className="border border-line px-3 py-2 text-sm text-navy" type="submit">
+            Sign out
+          </button>
+        </form>
+      </div>
       <form className="mt-6 grid gap-3 sm:grid-cols-3" method="get">
         <input className="border border-line px-3 py-2 text-sm" name="q" defaultValue={q} placeholder="ID, name, or email" />
         <input className="border border-line px-3 py-2 text-sm" name="status" defaultValue={status} placeholder="Status" />

@@ -308,14 +308,16 @@ async function startResumable(
   return location;
 }
 
+const MAX_DRIVE_PAGES = 20;
+
 async function queryDrive(token: string, query: string, fetchImpl: typeof fetch) {
   const files: DriveFile[] = [];
   const seenIds = new Set<string>();
   const seenTokens = new Set<string>();
   let pageToken = "";
-  do {
+  for (let page = 0; page < MAX_DRIVE_PAGES; page += 1) {
     if (pageToken) {
-      if (seenTokens.has(pageToken)) break;
+      if (seenTokens.has(pageToken)) return files;
       seenTokens.add(pageToken);
     }
     const url =
@@ -328,9 +330,11 @@ async function queryDrive(token: string, query: string, fetchImpl: typeof fetch)
       seenIds.add(file.id);
       files.push(file);
     }
-    pageToken = payload.nextPageToken ?? "";
-  } while (pageToken);
-  return files;
+    const next = payload.nextPageToken ?? "";
+    if (!next) return files;
+    pageToken = next;
+  }
+  throw new SubmissionNotSaved("Drive returned too many pages. The folder list is incomplete.");
 }
 
 function escapeDriveQuery(value: string) {

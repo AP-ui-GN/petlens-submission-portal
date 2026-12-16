@@ -39,7 +39,7 @@ Date: 15 Dec 2026, America/New_York. Branch `cursor/production-readiness-e680`. 
 | Hosting, backups, restore drill | PARTIAL | `scripts/restore-drill.sh` restored a copy of `petlens_test` into `petlens_restore_drill`. No host selected. The live database was not overwritten |
 | Shared rate limit | PARTIAL | Production uses `rate_limit_hits` after migration `0012`. Other environments stay in memory |
 | Captcha | BLOCKED | Interface exists. No provider is selected |
-| Admin Google sign-in audience | PARTIAL | Production requires `GOOGLE_OAUTH_CLIENT_ID` or `GOOGLE_ADMIN_AUDIENCE`. Signature is checked by Google's tokeninfo endpoint, not a local JWT library |
+| Admin Google sign-in audience | PARTIAL | The signature, issuer, expiry, and audience are checked locally. Production still needs `GOOGLE_OAUTH_CLIENT_ID` or `GOOGLE_ADMIN_AUDIENCE`, and a live admin login has not been run |
 | Scale beyond 500 reservations | NEEDS VERIFICATION | One automated test reserved 500 video rows. Thousands of files were not tested |
 
 ## Risks

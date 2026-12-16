@@ -31,4 +31,19 @@ describe("drive folder pagination", () => {
     assert.equal(new Set(files.map((file) => file.id)).size, 1001);
     assert.equal(attempts, 2);
   });
+
+  it("stops when Drive keeps returning a new page token", async () => {
+    let pages = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      pages += 1;
+      const url = String(input);
+      const current = new URL(url).searchParams.get("pageToken") ?? "start";
+      return Response.json({
+        files: [{ id: `file-${current}`, name: `${current}.mp4`, mimeType: "video/mp4", size: "1" }],
+        nextPageToken: `page-${pages}`,
+      });
+    };
+    await assert.rejects(() => listStoredFiles("token", "folder-1", fetchImpl), /too many pages/);
+    assert.equal(pages, 20);
+  });
 });
