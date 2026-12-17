@@ -166,6 +166,9 @@ async function storeLocally(received: { sessionId: string; filename: string; fie
         await recordChunk(session.id, bytes, `local-${session.id}`, await hashFile(entry.path));
       }
       files.push({ name: entry.name, ok: true, fileId: session.driveFileId ?? `local-${session.id}`, kind: entry.kind, size: bytes });
+      if (received.fields.clientFileKey && isUuid(received.fields.clientFileKey)) {
+        await rememberArchiveEntry(submissionId, received.fields.clientFileKey, assigned.clientFileKey, entry.name, entry.kind === "document" ? "document" : "video");
+      }
     }
     const entries = files.filter((file) => file.name !== name);
     if (received.fields.clientFileKey && isUuid(received.fields.clientFileKey)) {
@@ -301,6 +304,9 @@ async function storeArchive(
       );
       acceptedBytes += bytes;
       outcomes.push({ name: entry.name, ok: true, fileId, kind: entry.kind, size: bytes });
+      if (context.clientFileKey && isUuid(context.clientFileKey)) {
+        await rememberArchiveEntry(context.submissionId, context.clientFileKey, assigned.clientFileKey, entry.name, entry.kind === "document" ? "document" : "video");
+      }
     } catch (error) {
       outcomes.push({ name: entry.name, ok: false, message: fileError(error, entry.name) });
     }
@@ -313,6 +319,22 @@ async function storeArchive(
     else if (archiveStored) await markArchiveExtractionFailed(context.submissionId, context.clientFileKey);
   }
   return outcomes;
+}
+
+async function rememberArchiveEntry(submissionPublicId: string, archiveKey: string, entryKey: string, entryName: string, kind: "video" | "document") {
+  const table = kind === "document" ? "documents" : "videos";
+  await getPool().query(
+    `UPDATE ${table} AS files
+     SET source_archive_id = archives.id, archive_entry_path = $4, updated_at = now()
+     FROM archives
+     JOIN submissions s ON s.id = archives.submission_id
+     JOIN upload_sessions sessions ON sessions.storage_object_id = archives.storage_object_id
+     WHERE s.public_id = $1
+       AND sessions.client_file_key = $2
+       AND files.client_file_key = $3
+       AND files.submission_id = s.id`,
+    [submissionPublicId, archiveKey, entryKey, entryName],
+  );
 }
 
 function parseSupplied(raw: string | undefined) {

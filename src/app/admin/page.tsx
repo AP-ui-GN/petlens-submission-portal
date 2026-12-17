@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
 import { adminFromSession, roleAllows } from "@/server/auth/admin";
+import { recordingGaps } from "@/server/services/quality";
 import { getPool } from "@/server/db/pool";
 import { searchSubmissions, submissionDetail } from "@/server/services/admin-queries";
 
@@ -45,7 +46,9 @@ export default async function AdminPage({
   const from = one(params.from);
   const to = one(params.to);
   const selected = one(params.submission);
-  const rows = await searchSubmissions({ q, status, organization, from, to });
+  const before = one(params.before);
+  const page = await searchSubmissions({ q, status, organization, from, to, before });
+  const rows = page.rows;
   const detail = selected ? await submissionDetail(selected) : null;
   const csrf = cookieStore.get("petlens_csrf")?.value ?? "";
   return (
@@ -63,7 +66,7 @@ export default async function AdminPage({
         </form>
       </div>
       <form className="mt-6 grid gap-3 sm:grid-cols-3" method="get">
-        <input className="border border-line px-3 py-2 text-sm" name="q" defaultValue={q} placeholder="ID, name, or email" />
+        <input className="border border-line px-3 py-2 text-sm" name="q" defaultValue={q} placeholder="Submission, dog, video, document, name, or email" />
         <input className="border border-line px-3 py-2 text-sm" name="status" defaultValue={status} placeholder="Status" />
         <input className="border border-line px-3 py-2 text-sm" name="organization" defaultValue={organization} placeholder="Organization" />
         <input className="border border-line px-3 py-2 text-sm" name="from" defaultValue={from} type="date" />
@@ -85,14 +88,21 @@ export default async function AdminPage({
           </li>
         ))}
       </ul>
+      {page.next ? (
+        <p className="mt-3 text-sm">
+          <a className="text-navy underline" href={`/admin?${adminQuery({ q, status, organization, from, to, before: page.next })}`}>
+            Older submissions
+          </a>
+        </p>
+      ) : null}
       {roleAllows(admin.role, "export") ? (
         <p className="mt-4 text-sm">
-          <a className="text-navy underline" href="/api/admin/exports?format=csv">
-            Export video metadata CSV
+          <a className="text-navy underline" href="/api/admin/exports?format=csv&approved=1">
+            Export approved video metadata CSV
           </a>
           {" · "}
-          <a className="text-navy underline" href="/api/admin/exports?format=json">
-            JSON
+          <a className="text-navy underline" href="/api/admin/exports?format=json&approved=1">
+            Approved JSON
           </a>
         </p>
       ) : null}
@@ -129,9 +139,12 @@ export default async function AdminPage({
           </ul>
           <h3 className="mt-4 font-semibold text-navy">Videos</h3>
           <ul>
-            {detail.videos.map((video) => (
+            {detail.videos.map((video) => {
+              const gaps = videoGaps(video);
+              return (
               <li key={String(video.public_id)} className="mt-2">
-                {String(video.public_id)} · {String(video.original_filename ?? "")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")} · {String(video.storage_status ?? "missing")}
+                {String(video.public_id)} · {String(video.stored_name ?? video.original_filename ?? "")} · dog {String(video.dog_public_id ?? "none")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")}
+                {gaps.missing.length > 0 ? ` · missing ${gaps.missing.join(", ")}` : ""}
                 {roleAllows(admin.role, "review") ? (
                   <form className="mt-1 flex flex-wrap gap-2" method="post" action="/api/admin/reviews">
                     <input type="hidden" name="csrf" value={csrf} />
@@ -147,7 +160,8 @@ export default async function AdminPage({
                   </form>
                 ) : null}
               </li>
-            ))}
+              );
+            })}
           </ul>
           <h3 className="mt-4 font-semibold text-navy">Documents and archives</h3>
           <ul>
@@ -174,6 +188,29 @@ export default async function AdminPage({
       ) : null}
     </main>
   );
+}
+
+function adminQuery(values: Record<string, string | undefined>) {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) {
+    if (value) params.set(key, value);
+  }
+  return params.toString();
+}
+
+function videoGaps(video: Record<string, unknown>) {
+  return recordingGaps({
+    storageStatus: video.storage_status == null ? null : String(video.storage_status),
+    dogId: video.dog_public_id == null ? null : String(video.dog_public_id),
+    reviewStatus: String(video.review_status),
+    organizationStatus: String(video.organization_status ?? "not_requested"),
+    recordedOnStatus: String(video.recorded_on_status ?? "not_provided"),
+    surfaceStatus: String(video.surface_status ?? "not_provided"),
+    cameraAngleStatus: String(video.camera_angle_status ?? "not_provided"),
+    gaitStatus: String(video.gait_type_status ?? "not_provided"),
+    slowMotionStatus: String(video.is_slow_motion_status ?? "not_provided"),
+    permissionStatus: String(video.usage_permission_status ?? "not_provided"),
+  });
 }
 
 async function FailedJobs({ csrf, submission }: { csrf: string; submission: string }) {

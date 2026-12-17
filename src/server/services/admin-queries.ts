@@ -6,9 +6,12 @@ export type SubmissionSearch = {
   organization?: string;
   from?: string;
   to?: string;
+  before?: string;
+  limit?: number;
 };
 
 export async function searchSubmissions(filter: SubmissionSearch) {
+  const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
   const result = await getPool().query(
     `SELECT s.public_id, s.intake_status, s.created_at, r.full_name, r.email::text AS email, o.name AS organization,
             (SELECT COUNT(*) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL)::int AS video_count,
@@ -26,12 +29,21 @@ export async function searchSubmissions(filter: SubmissionSearch) {
          OR r.email::text ILIKE '%' || $5 || '%'
          OR r.full_name ILIKE '%' || $5 || '%'
          OR o.name ILIKE '%' || $5 || '%'
+         OR EXISTS (SELECT 1 FROM videos v WHERE v.submission_id = s.id AND v.public_id ILIKE '%' || $5 || '%')
+         OR EXISTS (SELECT 1 FROM documents d WHERE d.submission_id = s.id AND d.public_id ILIKE '%' || $5 || '%')
+         OR EXISTS (
+           SELECT 1 FROM dog_entries de JOIN dogs ON dogs.id = de.dog_id
+           WHERE de.submission_id = s.id AND dogs.public_id ILIKE '%' || $5 || '%'
+         )
        )
+       AND ($6::text IS NULL OR s.id < (SELECT id FROM submissions WHERE public_id = $6))
      ORDER BY s.id DESC
-     LIMIT 100`,
-    [empty(filter.status), empty(filter.organization), empty(filter.from), empty(filter.to), empty(filter.q)],
+     LIMIT $7`,
+    [empty(filter.status), empty(filter.organization), empty(filter.from), empty(filter.to), empty(filter.q), empty(filter.before), limit + 1],
   );
-  return result.rows;
+  const rows = result.rows.slice(0, limit);
+  const next = result.rows.length > limit ? String(rows[rows.length - 1]?.public_id ?? "") : null;
+  return { rows, next };
 }
 
 export async function submissionDetail(publicId: string) {
@@ -63,8 +75,14 @@ export async function submissionDetail(publicId: string) {
       [submissionId],
     ),
     getPool().query(
-      `SELECT v.public_id, v.review_status, v.organization_status, so.original_filename, so.sha256, so.provider_object_id, so.status AS storage_status
-       FROM videos v LEFT JOIN storage_objects so ON so.id = v.storage_object_id
+      `SELECT v.public_id, v.review_status, v.organization_status, v.archive_entry_path,
+              v.recorded_on_status, v.surface_status, v.camera_angle_status, v.gait_type_status,
+              v.is_slow_motion_status, v.usage_permission_status, dogs.public_id AS dog_public_id,
+              so.original_filename, so.stored_name, so.sha256, so.provider_object_id, so.status AS storage_status
+       FROM videos v
+       LEFT JOIN storage_objects so ON so.id = v.storage_object_id
+       LEFT JOIN dog_entries de ON de.id = v.dog_entry_id
+       LEFT JOIN dogs ON dogs.id = de.dog_id
        WHERE v.submission_id = $1 AND v.deleted_at IS NULL ORDER BY v.id`,
       [submissionId],
     ),

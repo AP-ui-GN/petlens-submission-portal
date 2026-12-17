@@ -11,7 +11,8 @@ export async function GET(request: Request) {
   const admin = await adminFromSession(sessionId);
   if (!admin || !roleAllows(admin.role, "export")) return NextResponse.json({ ok: false, message: "Not allowed." }, { status: 403 });
   const includePii = new URL(request.url).searchParams.get("pii") === "1" && roleAllows(admin.role, "pii");
-  const page = await listVideos({ limit: 500 }, includePii);
+  const approvedOnly = new URL(request.url).searchParams.get("approved") === "1";
+  const page = await listVideos({ limit: 500, reviewStatus: approvedOnly ? "approved" : undefined }, includePii);
   const format = new URL(request.url).searchParams.get("format");
   if (format === "json") {
     return NextResponse.json({ data: page.data });

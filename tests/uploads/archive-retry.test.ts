@@ -79,6 +79,13 @@ describe("archive retry", () => {
       assert.equal(again.ok, true, JSON.stringify(again.files));
       assert.equal(resumable, afterFinish);
       assert.equal(new Set(again.files.map((file) => file.fileId)).size, again.files.length);
+      const linked = await getPool().query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM videos v
+         JOIN submissions s ON s.id = v.submission_id
+         WHERE s.public_id = $1 AND v.source_archive_id IS NOT NULL`,
+        [created.submissionId],
+      );
+      assert.equal(Number(linked.rows[0]?.count ?? 0) >= 2, true);
     } finally {
       if (previousFolder === undefined) delete process.env.GOOGLE_INCOMING_FOLDER_ID;
       else process.env.GOOGLE_INCOMING_FOLDER_ID = previousFolder;
