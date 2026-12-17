@@ -209,17 +209,30 @@ export async function finalizePortalSubmission(input: {
     "SELECT intake_status, is_partial FROM submissions WHERE id = $1",
     [access.id],
   );
-  if (existing.rows[0]?.intake_status === "finalized") {
-    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending: false, alreadyFinalized: true };
-  }
-  const counts = await getPool().query<{ videos: string; documents: string }>(
+  const counts = await getPool().query<{ videos: string; documents: string; archives: string; drive_files: string }>(
     `SELECT
        (SELECT COUNT(*) FROM videos WHERE submission_id = $1 AND deleted_at IS NULL)::text AS videos,
-       (SELECT COUNT(*) FROM documents WHERE submission_id = $1 AND deleted_at IS NULL)::text AS documents`,
+       (SELECT COUNT(*) FROM documents WHERE submission_id = $1 AND deleted_at IS NULL)::text AS documents,
+       (SELECT COUNT(*) FROM archives WHERE submission_id = $1)::text AS archives,
+       (SELECT COUNT(*) FROM storage_objects so JOIN storage_containers c ON c.id = so.container_id
+         WHERE c.submission_id = $1 AND so.provider_object_id IS NOT NULL AND so.provider_object_id NOT LIKE 'local-%')::text AS drive_files`,
     [access.id],
   );
   const videoCount = Number(counts.rows[0]?.videos ?? 0);
   const documentCount = Number(counts.rows[0]?.documents ?? 0);
+  const archiveCount = Number(counts.rows[0]?.archives ?? 0);
+  const storedInDrive = Number(counts.rows[0]?.drive_files ?? 0) > 0;
+  const receipt = {
+    videoCount,
+    documentCount,
+    archiveCount,
+    storedInDrive,
+    failedCount: input.failedCount,
+    organizationName: input.record.organizationName,
+  };
+  if (existing.rows[0]?.intake_status === "finalized") {
+    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending: false, alreadyFinalized: true, ...receipt };
+  }
   const stored = await getPool().query<{ stored: string }>(
     "SELECT COUNT(*)::text AS stored FROM upload_sessions WHERE submission_id = $1 AND status = 'completed'",
     [access.id],
@@ -285,7 +298,7 @@ export async function finalizePortalSubmission(input: {
     `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
     [access.id, partial],
   );
-  return { submissionId: input.submissionId, partial, syncPending, alreadyFinalized: false };
+  return { submissionId: input.submissionId, partial, syncPending, alreadyFinalized: false, ...receipt };
 }
 
 export function dailyByteLimit() {

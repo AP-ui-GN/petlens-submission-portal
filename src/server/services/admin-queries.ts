@@ -78,11 +78,13 @@ export async function submissionDetail(publicId: string) {
       `SELECT v.public_id, v.review_status, v.organization_status, v.archive_entry_path,
               v.recorded_on_status, v.surface_status, v.camera_angle_status, v.gait_type_status,
               v.is_slow_motion_status, v.usage_permission_status, dogs.public_id AS dog_public_id,
-              so.original_filename, so.stored_name, so.sha256, so.provider_object_id, so.status AS storage_status
+              so.original_filename, so.stored_name, so.sha256, so.provider_object_id, so.status AS storage_status,
+              tm.status AS technical_status
        FROM videos v
        LEFT JOIN storage_objects so ON so.id = v.storage_object_id
        LEFT JOIN dog_entries de ON de.id = v.dog_entry_id
        LEFT JOIN dogs ON dogs.id = de.dog_id
+       LEFT JOIN video_technical_metadata tm ON tm.video_id = v.id
        WHERE v.submission_id = $1 AND v.deleted_at IS NULL ORDER BY v.id`,
       [submissionId],
     ),

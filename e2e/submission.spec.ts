@@ -16,6 +16,9 @@ test("submits videos, a pdf, and a zip, then keeps the same submission after ref
   await expect(page.getByText("walk.mp4").first()).toBeVisible();
   await page.getByRole("button", { name: "Submit Research Data" }).click();
   await expect(page.getByText("Submission ID")).toBeVisible();
+  await expect(page.getByText("has not been reviewed, approved, or added to the research dataset")).toBeVisible();
+  await expect(page.getByText("Not stored in Google Drive")).toBeVisible();
+  await expect(page.getByText("Northbank University")).toBeVisible();
   const submissionId = (await page.getByText(/^PL-\d{4}-/).textContent())?.trim() ?? "";
   expect(submissionId.startsWith("PL-")).toBe(true);
   await page.reload();

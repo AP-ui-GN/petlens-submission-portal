@@ -143,7 +143,7 @@ export default async function AdminPage({
               const gaps = videoGaps(video);
               return (
               <li key={String(video.public_id)} className="mt-2">
-                {String(video.public_id)} · {String(video.stored_name ?? video.original_filename ?? "")} · dog {String(video.dog_public_id ?? "none")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")}
+                {String(video.public_id)} · {String(video.stored_name ?? video.original_filename ?? "")} · dog {String(video.dog_public_id ?? "none")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")} · technical {String(video.technical_status ?? "not started")}
                 {gaps.missing.length > 0 ? ` · missing ${gaps.missing.join(", ")}` : ""}
                 {roleAllows(admin.role, "review") ? (
                   <form className="mt-1 flex flex-wrap gap-2" method="post" action="/api/admin/reviews">

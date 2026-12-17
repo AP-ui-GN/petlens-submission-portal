@@ -144,6 +144,12 @@ async function handleJson(request: Request) {
         submissionId: saved.submissionId,
         partial: saved.partial,
         syncPending: saved.syncPending,
+        storedInDrive: saved.storedInDrive,
+        videoCount: saved.videoCount,
+        documentCount: saved.documentCount,
+        archiveCount: saved.archiveCount,
+        failedCount: saved.failedCount,
+        organizationName: saved.organizationName,
       };
       return NextResponse.json(response);
     }

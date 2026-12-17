@@ -1,5 +1,7 @@
 # Remaining production blockers
 
+The current list is `docs/REMAINING_EXTERNAL_REQUIREMENTS.md` (16 Dec 2026). Several items below are out of date, including the claim that approval does not move Drive files. That move exists and is covered by mocked tests. It has not been run on the live account.
+
 Date: 15 Dec 2026, America/New_York. Ordered by how completely they block a real research organization.
 
 ## Critical

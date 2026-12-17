@@ -15,6 +15,12 @@ export function resetRateLimitForTests() {
   hits.clear();
 }
 
+export function configuredLimit(name: string, fallback: number) {
+  const parsed = Number(process.env[name]);
+  if (!Number.isFinite(parsed) || parsed < 1) return fallback;
+  return Math.floor(parsed);
+}
+
 export async function enforceRateLimit(key: string, limit: number, windowMs: number) {
   if (process.env.PETLENS_ENV === "production") return postgresRateLimit(key, limit, windowMs);
   return rateLimit(key, limit, windowMs);

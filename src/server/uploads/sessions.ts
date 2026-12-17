@@ -303,6 +303,12 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
     if (row.kind !== "archive") {
       await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
     }
+    if (row.kind === "video" && row.storage_object_id) {
+      const video = await client.query<{ id: string }>("SELECT id::text FROM videos WHERE storage_object_id = $1", [row.storage_object_id]);
+      if (video.rows[0]?.id) {
+        await client.query("INSERT INTO jobs (kind, payload) VALUES ('video.probe', $1::jsonb)", [JSON.stringify({ videoId: Number(video.rows[0].id) })]);
+      }
+    }
   });
 }
 

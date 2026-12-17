@@ -44,7 +44,7 @@ const emptyResearcher: Researcher = {
   researchDetails: "",
 };
 
-export function SubmissionForm() {
+export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: number }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [researcher, setResearcher] = useState<Researcher>(emptyResearcher);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -58,7 +58,7 @@ export function SubmissionForm() {
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
-  const [syncPending, setSyncPending] = useState(false);
+  const [receipt, setReceipt] = useState<Extract<SubmitResponse, { saved: true }> | null>(null);
   const [consent, setConsent] = useState(false);
   const [consentBody, setConsentBody] = useState<string | null>(null);
   const [consentVersionId, setConsentVersionId] = useState<number | null>(null);
@@ -198,10 +198,10 @@ export function SubmissionForm() {
       const saved = await finalize(failed.length);
       if (!saved) return;
       if (saved.partial || failed.length > 0) {
-        setNotice(`Submission ${saved.submissionId} is recorded. Retry the files that failed.`);
+        setNotice(`Submission ${saved.submissionId} is recorded and is awaiting review. Completed files were kept. Retry the files that failed.`);
         return;
       }
-      setSyncPending(saved.syncPending);
+      setReceipt(saved);
       setConfirmedId(saved.submissionId);
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
@@ -259,9 +259,9 @@ export function SubmissionForm() {
   async function uploadSources(items: LocalFile[], onlySource?: string) {
       const submissionId = await ensureSubmission();
       const token = tokenRef.current ?? "";
-      return runUploadQueue(
+        return runUploadQueue(
         items,
-        1,
+        Math.min(Math.max(uploadConcurrency, 1), 4),
         async (sourceKey) => {
           const source = filesRef.current.find((item) => item.sourceKey === sourceKey);
           if (!source) throw new Error("The file is no longer in the queue.");
@@ -302,17 +302,29 @@ export function SubmissionForm() {
     return result;
   }
 
-  if (confirmedId) {
+  if (confirmedId && receipt) {
     return (
       <FormFrame step={2}>
         <h1 className="text-2xl font-semibold text-navy">Submission received</h1>
-        <p className="mt-3 text-sm text-muted">
-          {syncPending
-            ? "The files were saved in Drive. The spreadsheet update is still pending, so those files do not need to be uploaded again."
-            : "The files and the sheet row were saved."}
+        <p className="mt-3 text-sm leading-6 text-muted">
+          PetLens has received this submission. It has not been reviewed, approved, or added to the research dataset.
         </p>
-        <p className="mt-6 text-sm text-navy">
-          Submission ID <span className="font-semibold">{confirmedId}</span>
+        <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
+          <SummaryItem label="Submission ID" value={receipt.submissionId} />
+          <SummaryItem label="Organization" value={receipt.organizationName || "Not recorded"} />
+          <SummaryItem label="Videos received" value={String(receipt.videoCount)} />
+          <SummaryItem label="Documents received" value={String(receipt.documentCount)} />
+          <SummaryItem label="Archives received" value={String(receipt.archiveCount)} />
+          <SummaryItem label="Files still needing attention" value={String(receipt.failedCount)} />
+          <SummaryItem label="Storage" value={receipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
+          <SummaryItem
+            label="Spreadsheet"
+            value={receipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
+          />
+          <SummaryItem label="Status" value="Received, awaiting review" />
+        </dl>
+        <p className="mt-6 text-sm leading-6 text-muted">
+          An administrator reviews the files next. Receiving an upload does not approve it for research use.
         </p>
       </FormFrame>
     );
