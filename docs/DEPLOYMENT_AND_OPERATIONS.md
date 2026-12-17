@@ -1,6 +1,6 @@
 # Deployment and operations
 
-The web app and the worker are the two Docker targets. This workspace does not have Docker installed. GitHub Actions built both images for commit `0772589`. This later commit still needs that workflow.
+The web app and the worker are the two Docker targets. The probe job runs in the worker, so that image installs `ffmpeg`. GitHub Actions on `ee1595c` failed the test suite because the runner had no `ffmpeg`. The verify job now installs it before the tests. This workspace does not have Docker installed. GitHub Actions built both images for commit `0772589`. The image that includes the worker `ffmpeg` package still needs that workflow after this change.
 
 ## Required settings
 

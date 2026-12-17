@@ -26,6 +26,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Install ffprobe
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Create the test database role
         run: |
           PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c "CREATE USER petlens_app WITH PASSWORD 'petlens_app'"
