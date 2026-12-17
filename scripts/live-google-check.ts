@@ -3,10 +3,8 @@ import { missingGoogleEnv } from "../src/server/env";
 
 loadLocalEnv();
 
-const REQUIRED = ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_SHEET_ID", "GOOGLE_INCOMING_FOLDER_ID"] as const;
-
 async function main() {
-  const missing = missingGoogleEnv().filter((name) => (REQUIRED as readonly string[]).includes(name));
+  const missing = missingGoogleEnv();
   if (missing.length > 0) {
     console.log(JSON.stringify({ status: "BLOCKED", liveCalls: 0, missing }));
     process.exit(2);
@@ -14,9 +12,10 @@ async function main() {
   const { readGoogleConfig, GOOGLE_ACCOUNT, PROTECTED_TABS } = await import("../src/server/google/config");
   const { requestAccessToken, assertPetLensAccount } = await import("../src/server/google/auth");
   const { googleJson } = await import("../src/server/google/http");
+  const { findIncomingVideosFolder, reviewDestinationFolder } = await import("../src/server/storage/drive-folders");
   const config = readGoogleConfig();
   if (!config) {
-    console.log(JSON.stringify({ status: "BLOCKED", liveCalls: 0, missing: [...REQUIRED] }));
+    console.log(JSON.stringify({ status: "BLOCKED", liveCalls: 0, missing: ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_SHEET_ID"] }));
     process.exit(2);
   }
   const token = await requestAccessToken(config, fetch);
@@ -26,13 +25,9 @@ async function main() {
     `https://sheets.googleapis.com/v4/spreadsheets/${config.sheetId}?fields=properties.title,sheets.properties.title`,
     token,
   );
-  const folders = await googleJson<{ files?: { id: string; name: string }[] }>(
-    fetch,
-    "https://www.googleapis.com/drive/v3/files?q=" +
-      encodeURIComponent("name='Petlens Dataset' and mimeType='application/vnd.google-apps.folder' and trashed=false") +
-      "&fields=files(id,name)",
-    token,
-  );
+  await findIncomingVideosFolder(token, fetch);
+  await reviewDestinationFolder(token, "approved", fetch);
+  await reviewDestinationFolder(token, "rejected", fetch);
   console.log(
     JSON.stringify({
       status: "READ_ONLY",
@@ -41,7 +36,7 @@ async function main() {
       spreadsheet: spreadsheet.properties?.title ?? "",
       tabs: (spreadsheet.sheets ?? []).map((sheet) => sheet.properties?.title ?? ""),
       protectedTabs: [...PROTECTED_TABS],
-      datasetFolders: folders.files ?? [],
+      folders: { incomingInsideRoot: true, approvedInsideRoot: true, rejectedInsideRoot: true },
     }),
   );
 }

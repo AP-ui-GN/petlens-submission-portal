@@ -20,6 +20,7 @@ import { reserveUpload } from "../../src/server/uploads/sessions";
 import { acceptDurableChunk, hashStaged, materializeStaged, pushStagedBytes, stagedByteLength } from "../../src/server/uploads/staging";
 import { entryClientKeys } from "../../src/server/uploads/zip-identity";
 import { consentProof, resetDatabase, sampleSubmission } from "../helpers/db";
+import { disposableFolderResponse, useDisposableDriveEnv } from "../helpers/drive-env";
 import type { StorageProvider } from "../../src/server/storage/provider";
 
 function u16(value: number) {
@@ -86,8 +87,9 @@ function driveFetch() {
     const url = String(input);
     const body = typeof init?.body === "string" ? init.body : "";
     if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-    if (url.includes("Petlens%20Dataset") || url.includes("Petlens Dataset")) return Response.json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
-    if (url.includes("Incoming")) return Response.json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
+    if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+    const folder = disposableFolderResponse(url);
+    if (folder) return folder;
     if (url.includes("/drive/v3/files?") && init?.method !== "POST") {
       const query = decodeURIComponent(url);
       if (query.includes("PL-")) return Response.json({ files: [{ id: "submission-folder", name: "submission" }] });
@@ -282,6 +284,8 @@ describe("durable staging", () => {
 describe("zip identity", () => {
   it("stores both same-named entries, nested folders, matching checksums, and a failed entry", async () => {
     await resetDatabase();
+    const restoreFolders = useDisposableDriveEnv();
+    try {
     const created = await sampleSubmission("zip");
     assert.ok(created.uploadToken);
     const sameName = zipStored([
@@ -366,6 +370,9 @@ describe("zip identity", () => {
     assert.equal(partialUpload.ok, false);
     assert.equal(partialUpload.files.some((file) => file.ok && file.name === "ok.mp4"), true);
     assert.equal(partialUpload.files.some((file) => !file.ok && file.name === "../evil.mp4"), true);
+    } finally {
+      restoreFolders();
+    }
   });
 });
 

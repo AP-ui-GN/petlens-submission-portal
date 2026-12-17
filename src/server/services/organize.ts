@@ -1,11 +1,7 @@
 import { readGoogleConfig } from "@/server/google/config";
 import { getPool } from "@/server/db/pool";
-import {
-  APPROVED_VIDEOS_FOLDER_NAME,
-  GoogleDriveStorage,
-  REJECTED_VIDEOS_FOLDER_NAME,
-  findDatasetChildFolder,
-} from "@/server/storage/adapters/google-drive";
+import { GoogleDriveStorage } from "@/server/storage/adapters/google-drive";
+import { reviewDestinationFolder } from "@/server/storage/drive-folders";
 import { requestAccessToken } from "@/server/google/auth";
 
 /** Moves an approved or rejected video into the existing dataset folder. Does not create those folders. */
@@ -28,10 +24,10 @@ export async function organizeReviewedVideo(videoId: number, fetchImpl: typeof f
   if (!row.provider_object_id) throw new Error("The video has no stored Drive file.");
   const config = readGoogleConfig();
   if (!config) throw new Error("Google Drive is not connected.");
-  const destinationName = row.review_status === "approved" ? APPROVED_VIDEOS_FOLDER_NAME : REJECTED_VIDEOS_FOLDER_NAME;
+  const decision = row.review_status === "approved" ? "approved" : "rejected";
   try {
     const token = await requestAccessToken(config, fetchImpl);
-    const folderId = await findDatasetChildFolder(token, destinationName, fetchImpl);
+    const folderId = await reviewDestinationFolder(token, decision, fetchImpl);
     const storage = new GoogleDriveStorage(config, fetchImpl);
     await storage.move({ provider: "gdrive", id: row.provider_object_id }, { provider: "gdrive", id: folderId });
     await getPool().query("UPDATE videos SET organization_status = 'organized', updated_at = now() WHERE id = $1", [videoId]);

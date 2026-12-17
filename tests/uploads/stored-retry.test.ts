@@ -3,10 +3,12 @@ import { describe, it } from "node:test";
 import { readUploadLimits } from "../../src/lib/limits";
 import { uploadOneFile } from "../../src/server/submissions";
 import { resetDatabase, sampleSubmission } from "../helpers/db";
+import { disposableFolderResponse, useDisposableDriveEnv } from "../helpers/drive-env";
 
 describe("stored file retry", () => {
   it("does not open a second Drive upload after the file is already stored", async () => {
     await resetDatabase();
+    const restoreFolders = useDisposableDriveEnv();
     const created = await sampleSubmission("retry-stored");
     const key = crypto.randomUUID();
     const file = Buffer.from("clip-bytes");
@@ -14,7 +16,9 @@ describe("stored file retry", () => {
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("Petlens") || url.includes("Incoming")) return Response.json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
+      if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+      const folder = disposableFolderResponse(url);
+      if (folder) return folder;
       if (url.includes("/drive/v3/files?") && init?.method !== "POST") {
         const query = decodeURIComponent(url);
         if (query.includes("PL-")) return Response.json({ files: [{ id: "submission-folder", name: "submission" }] });
@@ -60,6 +64,7 @@ describe("stored file retry", () => {
       /different bytes/,
     );
     assert.equal(resumable, 1);
+    restoreFolders();
   });
 });
 

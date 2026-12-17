@@ -48,8 +48,11 @@ Copy names from `.env.example`. Production (`PETLENS_ENV=production`) requires:
 | `GOOGLE_OAUTH_CLIENT_ID` | OAuth client for `petlens.app@gmail.com` |
 | `GOOGLE_OAUTH_CLIENT_SECRET` | Matching client secret. Not a password |
 | `GOOGLE_OAUTH_REFRESH_TOKEN` | Refresh token for that same account |
-| `GOOGLE_SHEET_ID` | `Data - PETLENS FORM` |
-| `GOOGLE_INCOMING_FOLDER_ID` | Existing `01 - Incoming Videos` folder |
+| `GOOGLE_SHEET_ID` | Spreadsheet for this environment. Production uses `Data - PETLENS FORM`. A disposable test uses a different id |
+| `GOOGLE_DATASET_ROOT_FOLDER_ID` | Existing dataset root for this environment |
+| `GOOGLE_INCOMING_FOLDER_ID` | Existing incoming folder under that root |
+| `GOOGLE_APPROVED_FOLDER_ID` | Existing approved folder under that root |
+| `GOOGLE_REJECTED_FOLDER_ID` | Existing rejected folder under that root |
 | `GOOGLE_ADMIN_AUDIENCE` | Optional. Comma-separated ID-token audiences. When unset, the audience is `GOOGLE_OAUTH_CLIENT_ID` |
 
 Also set `PETLENS_TRUST_PROXY=1` only when a reverse proxy overwrites `X-Forwarded-For`, `X-Forwarded-Host`, and `X-Forwarded-Proto`. If the proxy forwards the caller's values, rate limits and the origin check can be spoofed.
@@ -96,7 +99,7 @@ A restore of the database that holds `PL-2026-0001` was not run. An earlier dril
 1. Build both images from the same git revision.
 2. Restore or create the database and run the migrate command from the worker image.
 3. Start the worker, then the web process.
-4. Check `GET /api/health` and `GET /api/health/ready`. Ready stays failed until the database answers and the five Google names are set.
+4. Check `GET /api/health` and `GET /api/health/ready`. Ready stays failed until the database answers and every name in `GOOGLE_ENV_NAMES` is set.
 
 To roll back, point both services at the previous image. Do not roll back a migration that has already been applied unless you restore the matching database dump.
 

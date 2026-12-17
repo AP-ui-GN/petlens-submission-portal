@@ -4,15 +4,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { createSubmissionFolder, storeDriveFile } from "../src/server/google/submit";
+import { DRIVE, clearDriveFolderEnv, disposableFolderResponse, useDisposableDriveEnv } from "./helpers/drive-env";
 
 describe("drive folder placement", () => {
-  it("creates a submission folder inside 01 - Incoming Videos and does not create a new dataset root", async () => {
+  it("creates a submission folder inside the configured incoming folder and does not create a new dataset root", async () => {
+    const restore = useDisposableDriveEnv();
     const posts: string[] = [];
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
       const body = typeof init?.body === "string" ? init.body : "";
-      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
-      if (url.includes("Incoming%20Videos")) return json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
+      if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+      const folder = disposableFolderResponse(url);
+      if (folder) return folder;
       if (url.includes("/drive/v3/files?")) return json({ files: [] });
       if (url === "https://www.googleapis.com/drive/v3/files" && init?.method === "POST") {
         posts.push(body);
@@ -20,28 +23,36 @@ describe("drive folder placement", () => {
       }
       throw new Error(`Unexpected ${init?.method ?? "GET"} ${url}`);
     };
-    const folderId = await createSubmissionFolder("token", "SUB-AABBCCDDEEFF", fetchImpl);
-    assert.equal(folderId, "submission-folder");
-    assert.equal(posts.length, 1);
-    assert.match(posts[0] ?? "", /"name":"SUB-AABBCCDDEEFF"/);
-    assert.match(posts[0] ?? "", /"parents":\["incoming-1"\]/);
-    assert.equal((posts[0] ?? "").includes("Petlens Dataset"), false);
+    try {
+      const folderId = await createSubmissionFolder("token", "SUB-AABBCCDDEEFF", fetchImpl);
+      assert.equal(folderId, "submission-folder");
+      assert.equal(posts.length, 1);
+      assert.match(posts[0] ?? "", /"name":"SUB-AABBCCDDEEFF"/);
+      assert.match(posts[0] ?? "", new RegExp(`"parents":\\["${DRIVE.incoming}"\\]`));
+      assert.equal((posts[0] ?? "").includes("Petlens Dataset"), false);
+    } finally {
+      restore();
+    }
   });
 
-  it("returns an error and creates nothing when 01 - Incoming Videos is missing", async () => {
+  it("returns an error and creates nothing when the Drive folders are not configured", async () => {
+    const restore = clearDriveFolderEnv();
     let posts = 0;
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
-      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
+      if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
       if (init?.method === "POST") posts += 1;
-      if (url.includes("/drive/v3/files?")) return json({ files: [] });
       throw new Error(`Unexpected ${url}`);
     };
-    await assert.rejects(
-      () => createSubmissionFolder("token", "SUB-AABBCCDDEEFF", fetchImpl),
-      /01 - Incoming Videos could not be found/,
-    );
-    assert.equal(posts, 0);
+    try {
+      await assert.rejects(
+        () => createSubmissionFolder("token", "SUB-AABBCCDDEEFF", fetchImpl),
+        /The Drive folders are not configured/,
+      );
+      assert.equal(posts, 0);
+    } finally {
+      restore();
+    }
   });
 });
 
