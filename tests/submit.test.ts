@@ -5,6 +5,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { connectionCheck, isSavedSubmission, NOT_CONNECTED_MESSAGE, PROTECTED_TABS, SUBMISSION_TAB } from "../src/server/google/config";
 import { submitResearchData } from "../src/server/google/submit";
+import { DRIVE, disposableFolderResponse, useDisposableDriveEnv } from "./helpers/drive-env";
 import { videoFileError } from "../src/lib/research-files";
 
 const config = {
@@ -47,6 +48,7 @@ describe("submission gate", () => {
 
 describe("google submit path", () => {
   it("appends one row after Drive stores the files and does not write protected tabs", async () => {
+    const restore = useDisposableDriveEnv();
     const calls: { url: string; body?: string }[] = [];
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
@@ -57,11 +59,12 @@ describe("google submit path", () => {
         assert.equal(body?.includes("password"), false);
         return json({ access_token: "token" });
       }
-      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
-      if (url.includes("Incoming%20Videos")) return json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
+      if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+      const folder = disposableFolderResponse(url);
+      if (folder) return folder;
       if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) return json({ files: [] });
       if (url === "https://www.googleapis.com/drive/v3/files") {
-        assert.match(body ?? "", /"parents":\["incoming-1"\]/);
+        assert.match(body ?? "", new RegExp(`"parents":\\["${DRIVE.incoming}"\\]`));
         return json({ id: "folder1" });
       }
       if (url.includes("uploadType=resumable")) {
@@ -112,17 +115,20 @@ describe("google submit path", () => {
     assert.doesNotMatch(appended[1], /https:\/\/drive\.google\.com/);
     assert.equal(videoFileError("clip.mp4", 10), null);
     assert.equal(videoFileError("notes.pdf", 10)?.includes("MP4"), true);
+    restore();
   });
 
   it("does not return an id when the sheet append fails", async () => {
+    const restore = useDisposableDriveEnv();
     const dir = await mkdtemp(path.join(tmpdir(), "petlens-submit-"));
     const filePath = path.join(dir, "walk.mp4");
     await writeFile(filePath, Buffer.from([1]));
     const fetchImpl: typeof fetch = async (input) => {
       const url = String(input);
       if (url.includes("oauth2.googleapis.com/token")) return json({ access_token: "token" });
-      if (url.includes("Petlens%20Dataset")) return json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
-      if (url.includes("Incoming%20Videos")) return json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
+      if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+      const folder = disposableFolderResponse(url);
+      if (folder) return folder;
       if (url.startsWith("https://www.googleapis.com/drive/v3/files?")) return json({ files: [] });
       if (url === "https://www.googleapis.com/drive/v3/files") return json({ id: "folder1" });
       if (url.includes("uploadType=resumable")) {
@@ -133,26 +139,30 @@ describe("google submit path", () => {
       if (url.includes("A1")) return json({ values: [["ID"]] });
       return new Response("no", { status: 500 });
     };
-    await assert.rejects(
-      () =>
-        submitResearchData({
-          config,
-          record: {
-            fullName: "Ruth Chen",
-            email: "r.chen@northbank.edu",
-            organizationName: "Northbank",
-            fieldOfResearch: "Gait",
-            researchDetails: "",
-            notes: "",
-          },
-          videos: [{ name: "walk.mp4", type: "video/mp4", path: filePath }],
-          documents: [],
-          fetchImpl,
-          submissionId: "SUB-FAIL",
-        }),
-      /not record|not saved|not confirm/i,
-    );
-    await rm(dir, { recursive: true, force: true });
+    try {
+      await assert.rejects(
+        () =>
+          submitResearchData({
+            config,
+            record: {
+              fullName: "Ruth Chen",
+              email: "r.chen@northbank.edu",
+              organizationName: "Northbank",
+              fieldOfResearch: "Gait",
+              researchDetails: "",
+              notes: "",
+            },
+            videos: [{ name: "walk.mp4", type: "video/mp4", path: filePath }],
+            documents: [],
+            fetchImpl,
+            submissionId: "SUB-FAIL",
+          }),
+        /not record|not saved|not confirm/i,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      restore();
+    }
   });
 });
 

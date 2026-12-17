@@ -8,11 +8,13 @@ import { requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { googleJson } from "@/server/google/http";
 import { queryDriveOffset, uploadDriveRange } from "@/server/google/ranges";
+import { assertFolderInsideRoot, findIncomingVideosFolder, readDriveFolderConfig } from "@/server/storage/drive-folders";
 import { storedObjectName } from "@/server/storage/naming";
 import type { ChunkResult, ContainerRef, ObjectInfo, ObjectRef, StorageProvider } from "@/server/storage/provider";
 
 type DriveFile = { id: string; name: string; mimeType?: string; size?: string; md5Checksum?: string; appProperties?: Record<string, string> };
 
+/** Owner-facing names. Folders are resolved by configured id, never by these names. */
 export const DATASET_FOLDER_NAME = "Petlens Dataset";
 export const INCOMING_VIDEOS_FOLDER_NAME = "01 - Incoming Videos";
 export const APPROVED_VIDEOS_FOLDER_NAME = "02 - Approved Videos";
@@ -35,7 +37,6 @@ export class GoogleDriveStorage implements StorageProvider {
   constructor(
     private config: GoogleConfig,
     private fetchImpl: typeof fetch = fetch,
-    private incomingFolderId = process.env.GOOGLE_INCOMING_FOLDER_ID?.trim() || "",
   ) {}
 
   private token() {
@@ -45,7 +46,7 @@ export class GoogleDriveStorage implements StorageProvider {
 
   async ensureContainer(req: { parent?: ContainerRef; name: string }): Promise<ContainerRef> {
     const token = await this.token();
-    const parentId = req.parent?.id || this.incomingFolderId || (await findIncomingVideosFolder(token, this.fetchImpl));
+    const parentId = req.parent?.id || (await findIncomingVideosFolder(token, this.fetchImpl));
     const existing = await findChildFolder(token, parentId, req.name, this.fetchImpl);
     const id = existing ?? (await createDriveFolder(token, req.name, this.fetchImpl, parentId));
     return { provider: this.name, id };
@@ -134,6 +135,9 @@ export class GoogleDriveStorage implements StorageProvider {
 
   async move(ref: ObjectRef, to: ContainerRef): Promise<ObjectRef> {
     const token = await this.token();
+    const folders = readDriveFolderConfig();
+    if (!folders) throw new SubmissionNotSaved("The Drive folders are not configured. Nothing was moved.");
+    await assertFolderInsideRoot(token, to.id, folders.rootId, this.fetchImpl, "moved");
     const current = await googleJson<{ parents?: string[] }>(
       this.fetchImpl,
       `https://www.googleapis.com/drive/v3/files/${ref.id}?fields=parents`,
@@ -164,44 +168,6 @@ export async function downloadDriveFile(token: string, fileId: string, destPath:
   await pipeline(Readable.fromWeb(response.body as import("stream/web").ReadableStream<Uint8Array>), createWriteStream(destPath));
 }
 
-export async function findDatasetChildFolder(token: string, name: string, fetchImpl: typeof fetch) {
-  const datasets = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(DATASET_FOLDER_NAME)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  const dataset = datasets[0];
-  if (!dataset) throw new SubmissionNotSaved("The Drive folder Petlens Dataset could not be found. Nothing was moved.");
-  const children = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(name)}' and '${dataset.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  if (!children[0]) throw new SubmissionNotSaved(`The Drive folder ${name} could not be found. Nothing was moved.`);
-  return children[0].id;
-}
-
-export async function findIncomingVideosFolder(token: string, fetchImpl: typeof fetch) {
-  const configured = process.env.GOOGLE_INCOMING_FOLDER_ID?.trim();
-  if (configured) return configured;
-  const datasets = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(DATASET_FOLDER_NAME)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  const dataset = datasets[0];
-  if (!dataset) throw new SubmissionNotSaved("The Drive folder Petlens Dataset could not be found. Nothing was saved.");
-  const incoming = await queryDrive(
-    token,
-    `name='${escapeDriveQuery(INCOMING_VIDEOS_FOLDER_NAME)}' and '${dataset.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
-    fetchImpl,
-  );
-  if (!incoming[0]) {
-    throw new SubmissionNotSaved("The Drive folder 01 - Incoming Videos could not be found in Petlens Dataset. Nothing was saved.");
-  }
-  return incoming[0].id;
-}
-
 export async function createSubmissionFolder(token: string, submissionId: string, fetchImpl: typeof fetch) {
   const parentId = await findIncomingVideosFolder(token, fetchImpl);
   const existing = await findChildFolder(token, parentId, submissionId, fetchImpl);
@@ -217,14 +183,15 @@ export async function ensureSubmissionTree(token: string, submissionId: string, 
   return { rootId, videosId: videos, datasetId: dataset, documentsId: documents };
 }
 
-export async function createDriveFolder(token: string, name: string, fetchImpl: typeof fetch, parentId?: string) {
+export async function createDriveFolder(token: string, name: string, fetchImpl: typeof fetch, parentId: string) {
+  if (!parentId.trim()) throw new SubmissionNotSaved("Drive did not create a folder. Nothing was saved.");
   const response = await fetchImpl("https://www.googleapis.com/drive/v3/files", {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({
       name,
       mimeType: "application/vnd.google-apps.folder",
-      ...(parentId ? { parents: [parentId] } : {}),
+      parents: [parentId],
     }),
   });
   const payload = (await response.json().catch(() => null)) as { id?: string } | null;

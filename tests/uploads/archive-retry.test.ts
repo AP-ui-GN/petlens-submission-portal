@@ -6,12 +6,12 @@ import { getPool } from "../../src/server/db/pool";
 import { uploadOneFile } from "../../src/server/submissions";
 import { entryClientKeys } from "../../src/server/uploads/zip-identity";
 import { resetDatabase, sampleSubmission } from "../helpers/db";
+import { disposableFolderResponse, useDisposableDriveEnv } from "../helpers/drive-env";
 
 describe("archive retry", () => {
   it("keeps the archive bytes until extraction finishes, then can read them back from Drive", async () => {
     await resetDatabase();
-    const previousFolder = process.env.GOOGLE_INCOMING_FOLDER_ID;
-    delete process.env.GOOGLE_INCOMING_FOLDER_ID;
+    const restoreFolders = useDisposableDriveEnv();
     try {
       const created = await sampleSubmission("archive-retry");
       const zipKey = crypto.randomUUID();
@@ -27,7 +27,9 @@ describe("archive retry", () => {
         const url = String(input);
         if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
         if (url.includes("alt=media")) return new Response(zip);
-        if (url.includes("Petlens") || url.includes("Incoming")) return Response.json({ files: [{ id: "incoming-1", name: "01 - Incoming Videos" }] });
+        if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+        const folder = disposableFolderResponse(url);
+        if (folder) return folder;
         if (url.includes("/drive/v3/files?") && init?.method !== "POST") {
           const query = decodeURIComponent(url);
           if (query.includes("PL-")) return Response.json({ files: [{ id: "submission-folder", name: "submission" }] });
@@ -87,8 +89,7 @@ describe("archive retry", () => {
       );
       assert.equal(Number(linked.rows[0]?.count ?? 0) >= 2, true);
     } finally {
-      if (previousFolder === undefined) delete process.env.GOOGLE_INCOMING_FOLDER_ID;
-      else process.env.GOOGLE_INCOMING_FOLDER_ID = previousFolder;
+      restoreFolders();
     }
   });
 });

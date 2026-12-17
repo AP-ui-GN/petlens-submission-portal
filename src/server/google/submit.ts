@@ -14,12 +14,12 @@ export {
   createSubmissionFolder,
   deleteDriveFile,
   ensureSubmissionTree,
-  findIncomingVideosFolder,
   findSubmissionFolder,
   listStoredFiles,
   storeDriveFile,
   submissionByteTotal,
 } from "@/server/storage/adapters/google-drive";
+export { findIncomingVideosFolder } from "@/server/storage/drive-folders";
 
 export type ResearchRecord = {
   fullName: string;

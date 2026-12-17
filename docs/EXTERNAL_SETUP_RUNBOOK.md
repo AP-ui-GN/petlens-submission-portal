@@ -14,7 +14,7 @@ This runbook does not authorize institutional submissions.
 | --- | --- | --- | --- | --- |
 | OAuth client for `petlens.app@gmail.com` | OWNER INPUT REQUIRED | Client id, rotated secret, refresh token | `npx tsx scripts/live-google-check.ts` prints the account email and no secret | Production startup |
 | Scopes on that token | OWNER INPUT REQUIRED | `https://www.googleapis.com/auth/drive` and `https://www.googleapis.com/auth/spreadsheets` | Existing `Petlens Dataset` is visible. `drive.file` cannot see it | Production startup |
-| Drive folder ids | OWNER INPUT REQUIRED | Id of existing `01 - Incoming Videos` | Read-only check lists `Petlens Dataset`. A later disposable upload uses a different folder | Production startup for `/api/health/ready`. Name lookup can find incoming without the id |
+| Drive folder ids | OWNER INPUT REQUIRED | Ids of the dataset root and its existing `01`, `02`, and `03` folders | Read-only check confirms each child folder's parent is that root. A disposable test uses a different set of four ids | Production startup for `/api/health/ready`. A missing id fails closed. The app does not search by folder name |
 | Spreadsheet id | OWNER INPUT REQUIRED | Id of the workbook used for the test, then the operational workbook only after that test | Read-only check prints the spreadsheet title and tab names | Production startup |
 | Approved consent text | OWNER INPUT REQUIRED | `consent/approved-consent.txt`, not committed | Insert script prints id, label, and SHA-256 | Institutional intake. Startup can run while the placeholder still blocks production create |
 | Permission catalog | OWNER INPUT REQUIRED | One JSON file per official code | Insert script prints code and disposition. A second run changes nothing | Institutional intake |
@@ -35,14 +35,14 @@ Setup, from `docs/GOOGLE_SETUP.md`, which matches the APIs the code calls:
 3. Web client. Redirect `http://127.0.0.1:8765/` is only for the one-time token on the operator's computer.
 4. Scopes: `https://www.googleapis.com/auth/drive` and `https://www.googleapis.com/auth/spreadsheets`.
 5. Rotate the client secret that was pasted into chat. Store the new secret and the new refresh token in the host secret store or gitignored `.env.local`. Do not paste them into chat or the repository.
-6. Put the spreadsheet id in `GOOGLE_SHEET_ID`.
-7. Put the existing `01 - Incoming Videos` folder id in `GOOGLE_INCOMING_FOLDER_ID`.
+6. Put the spreadsheet id for this environment in `GOOGLE_SHEET_ID`. A disposable test uses a different spreadsheet from production.
+7. Put the four Drive folder ids for this environment in `GOOGLE_DATASET_ROOT_FOLDER_ID`, `GOOGLE_INCOMING_FOLDER_ID`, `GOOGLE_APPROVED_FOLDER_ID`, and `GOOGLE_REJECTED_FOLDER_ID`. The incoming, approved, and rejected folders must already be children of that root. The app does not look them up by name and does not create them.
 
 `readGoogleConfig` in `src/server/google/config.ts` returns null unless client id, secret, refresh token, and sheet id are all non-empty. A null config blocks a normal create with "Google Drive and Sheets are not connected for petlens.app@gmail.com. Nothing was saved." `PETLENS_SKIP_DRIVE=1` is ignored when `PETLENS_ENV=production`.
 
-`/api/health/ready` (`src/app/api/health/ready/route.ts`) also requires `GOOGLE_INCOMING_FOLDER_ID`. Upload code can look the folder up by name if that variable is empty, but ready stays 503 until the id is set. Set the id so the folder is pinned and ready can pass.
+`/api/health/ready` (`src/app/api/health/ready/route.ts`) requires every name in `GOOGLE_ENV_NAMES`, including the four Drive folder ids. An empty folder id fails closed. It does not fall back to a folder found by name.
 
-Verification: `npx tsx scripts/live-google-check.ts`. It prints missing names, or a read-only JSON object with the account email, spreadsheet title, and whether `Petlens Dataset` was found. It does not upload or edit cells. Do not run it until the owner says the token may be used.
+Verification: `npx tsx scripts/live-google-check.ts`. It prints missing names, or a read-only JSON object with the account email, spreadsheet title, and whether the three child folders sit under the configured root. It does not search for `Petlens Dataset` by name. It does not upload, move, or edit cells. Do not run it until the owner says the token may be used, and only with the folder ids and spreadsheet id intended for that run.
 
 ## 3. Consent and permissions
 
@@ -115,7 +115,7 @@ Backup: `docs/BACKUP.md`. `pg_dump --format=custom` using `DATABASE_MIGRATE_URL`
 
 Names only. Values stay in the host secret store or gitignored `.env.local`.
 
-Required for `/api/health/ready` in production: `DATABASE_URL`, `DATABASE_MIGRATE_URL`, `PETLENS_DATA_KEY`, `PETLENS_ENV=production`, and all five `GOOGLE_*` names in `src/server/env.ts`, including `GOOGLE_INCOMING_FOLDER_ID`.
+Required for `/api/health/ready` in production: `DATABASE_URL`, `DATABASE_MIGRATE_URL`, `PETLENS_DATA_KEY`, `PETLENS_ENV=production`, and every name in `GOOGLE_ENV_NAMES` in `src/server/env.ts`. That list is the OAuth client id, secret, and refresh token, `GOOGLE_SHEET_ID`, and the four Drive folder ids.
 
 Optional limits and the consent and permission file paths are commented in `.env.example`. `PETLENS_SKIP_DRIVE` and `PETLENS_ADMIN_DEV_LOGIN` must not be set in production. The code ignores or rejects them when `PETLENS_ENV=production`.
 
@@ -125,24 +125,27 @@ No startup path fills in a fake Google token. A missing config stops the save.
 
 Status: NOT TESTED. Do not use `Petlens Dataset`, `01 - Incoming Videos`, `02 - Approved Videos`, `03 - Rejected Videos`, `04 - Dataset Information`, the live workbook `Data - PETLENS FORM`, or submission `PL-2026-0001`.
 
-Owner supplies:
+Owner supplies, in a gitignored env file that is not the production host environment:
 
-- A new Drive folder the test account can write, and its id, used only as `GOOGLE_INCOMING_FOLDER_ID` for this test.
-- A new spreadsheet id for `GOOGLE_SHEET_ID` for this test.
+- A new Drive folder that is not inside `Petlens Dataset`, used as `GOOGLE_DATASET_ROOT_FOLDER_ID`.
+- Three new child folders of that root, used as `GOOGLE_INCOMING_FOLDER_ID`, `GOOGLE_APPROVED_FOLDER_ID`, and `GOOGLE_REJECTED_FOLDER_ID`.
+- A new spreadsheet id for `GOOGLE_SHEET_ID`. Do not use the live workbook.
 - The same OAuth client, aimed at `petlens.app@gmail.com`, with the two scopes above.
 - Permission to create `SUBMISSIONS` and the inventory tabs in that disposable spreadsheet, and to add `BATCH SUBMISSIONS` if it is absent.
-- Permission to create one submission folder under the disposable incoming folder. The code will not create `Petlens Dataset`.
+- Permission to create one submission folder under the disposable incoming folder. The app does not create the disposable root or its three children.
 
-Procedure, after those ids are in a gitignored env file and `PETLENS_ENV` is not `production` until consent is installed, or after disposable consent is installed only in a disposable database:
+The production host keeps its own four folder ids and its own spreadsheet id. Put the disposable ids only in the test process. A test process with any of the four folder ids missing fails closed. It does not substitute a folder found by name, and it does not keep a second spreadsheet id.
 
-1. Run `npx tsx scripts/live-google-check.ts`. Confirm the account email. This script looks up `Petlens Dataset` by name. For the disposable folder test, also confirm `GOOGLE_INCOMING_FOLDER_ID` is the disposable folder, not the live incoming folder, before any upload.
+Procedure, after those ids are in that gitignored env file and `PETLENS_ENV` is not `production` until consent is installed, or after disposable consent is installed only in a disposable database:
+
+1. Run `npx tsx scripts/live-google-check.ts`. Confirm the account email and `folders.incomingInsideRoot`, `folders.approvedInsideRoot`, and `folders.rejectedInsideRoot` are true. The script reads only the configured ids. If a child is outside the configured root, it fails and moves nothing.
 2. Create one submission with one small synthetic video, one text or PDF document, and one ZIP that contains one video and one document. Do not use real researcher files.
 3. In PostgreSQL, confirm one `PL-…` id, distinct `VID-`, `DOC-`, and `ARC-` ids, `provider_object_id` values that are not `local-…`, and `source_archive_id` on the extracted files.
 4. In the disposable sheet, confirm one `SUBMISSIONS` row whose `ID` is that public id. Sync again. The row count for that id stays one.
 5. Put a header that does not match on a copy of `OWNER DATA` if you include that tab. The sync must stop and leave it. Do not point this test at the live `OWNER DATA` tab.
 6. If `RESPONSES` exists in the disposable file, its cells must be unchanged. The live `RESPONSES` tab must not be in this spreadsheet.
 7. Retry the same client file key. PostgreSQL must not gain a second video row, and Drive must not gain a second file for that key.
-8. Approve one video in admin. `review_status` becomes approved even if the disposable tree has no `02 - Approved Videos`. `organization_status` stays `failed` until a folder with that exact name exists under `Petlens Dataset`. Do not create that folder in the live dataset for this test. A move test needs the owner to say which disposable parent may receive `02 - Approved Videos` and `03 - Rejected Videos`. Until then, move behavior stays NOT TESTED live. The mocked test is `tests/review/organize.test.ts`.
+8. Approve one video in admin. The file moves into `GOOGLE_APPROVED_FOLDER_ID` only after that folder is verified as a child of `GOOGLE_DATASET_ROOT_FOLDER_ID`. `organization_status` stays `failed` and the file stays where it is when that check fails. Do not create `02 - Approved Videos` under the live `Petlens Dataset` for this test. The mocked coverage is `tests/review/organize.test.ts` and `tests/drive/isolation.test.ts`.
 9. Stop the worker or revoke the sheet for one sync. The submission stays finalized and `sheet_sync_state` shows the error. Restore the sheet and retry the `sheets.sync` job. One row, not two.
 
 Remove the disposable submission from the disposable database and trash only the disposable Drive files the test created. Do not delete anything in the live dataset.

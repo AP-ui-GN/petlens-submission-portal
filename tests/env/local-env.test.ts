@@ -19,9 +19,16 @@ describe("local env file", () => {
       assert.equal(process.env.GOOGLE_SHEET_ID, "already-set");
       assert.equal(process.env.GOOGLE_OAUTH_CLIENT_ID, "from-file");
       assert.equal(process.env.GOOGLE_INCOMING_FOLDER_ID, "from-file");
-      const missing = missingGoogleEnv();
+      const missing = missingGoogleEnv({
+        GOOGLE_SHEET_ID: "already-set",
+        GOOGLE_OAUTH_CLIENT_ID: "from-file",
+        GOOGLE_INCOMING_FOLDER_ID: "from-file",
+      } as unknown as NodeJS.ProcessEnv);
       assert.equal(missing.includes("GOOGLE_OAUTH_CLIENT_SECRET"), true);
       assert.equal(missing.includes("GOOGLE_OAUTH_REFRESH_TOKEN"), true);
+      assert.equal(missing.includes("GOOGLE_DATASET_ROOT_FOLDER_ID"), true);
+      assert.equal(missing.includes("GOOGLE_APPROVED_FOLDER_ID"), true);
+      assert.equal(missing.includes("GOOGLE_REJECTED_FOLDER_ID"), true);
       assert.equal(JSON.stringify(missing).includes("from-file"), false);
     } finally {
       if (previous === undefined) delete process.env.GOOGLE_SHEET_ID;

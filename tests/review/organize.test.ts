@@ -5,6 +5,7 @@ import { organizeReviewedVideo } from "../../src/server/services/organize";
 import { reviewVideo } from "../../src/server/services/review";
 import { reserveUpload } from "../../src/server/uploads/sessions";
 import { resetDatabase, sampleSubmission } from "../helpers/db";
+import { DRIVE, disposableFolderResponse, useDisposableDriveEnv } from "../helpers/drive-env";
 
 describe("video organization", () => {
   it("moves an approved video into the existing approved folder and does not move it twice", async () => {
@@ -49,15 +50,18 @@ describe("video organization", () => {
     process.env.GOOGLE_OAUTH_CLIENT_SECRET = "secret";
     process.env.GOOGLE_OAUTH_REFRESH_TOKEN = "refresh";
     process.env.GOOGLE_SHEET_ID = "sheet";
+    const restoreFolders = useDisposableDriveEnv();
     let moves = 0;
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("Petlens%20Dataset") || url.includes("Petlens Dataset")) return Response.json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
-      if (url.includes("Approved")) return Response.json({ files: [{ id: "approved-1", name: "02 - Approved Videos" }] });
-      if (url.includes("fields=parents")) return Response.json({ parents: ["incoming-1"] });
+      if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+      const folder = disposableFolderResponse(url);
+      if (folder) return folder;
+      if (url.includes("fields=parents")) return Response.json({ parents: [DRIVE.incoming] });
       if (init?.method === "PATCH") {
         moves += 1;
+        assert.match(url, new RegExp(`addParents=${DRIVE.approved}`));
         return Response.json({ id: "drive-file-1" });
       }
       throw new Error(`unexpected ${init?.method ?? "GET"} ${url}`);
@@ -76,6 +80,7 @@ describe("video organization", () => {
       restore("GOOGLE_OAUTH_CLIENT_SECRET", previous.secret);
       restore("GOOGLE_OAUTH_REFRESH_TOKEN", previous.refresh);
       restore("GOOGLE_SHEET_ID", previous.sheet);
+      restoreFolders();
     }
   });
 
@@ -108,18 +113,26 @@ describe("video organization", () => {
     process.env.GOOGLE_OAUTH_CLIENT_SECRET = "secret";
     process.env.GOOGLE_OAUTH_REFRESH_TOKEN = "refresh";
     process.env.GOOGLE_SHEET_ID = "sheet";
+    const restoreFolders = useDisposableDriveEnv();
     let createdFolders = 0;
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);
       if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (init?.method === "POST") createdFolders += 1;
-      if (url.includes("Petlens")) return Response.json({ files: [{ id: "dataset-1", name: "Petlens Dataset" }] });
-      return Response.json({ files: [] });
+      if (decodeURIComponent(url).includes("Petlens")) throw new Error("name lookup");
+      if (init?.method === "POST" || init?.method === "PATCH") createdFolders += 1;
+      if (url.includes(`/files/${DRIVE.approved}?`)) return new Response("missing", { status: 404 });
+      const folder = disposableFolderResponse(url);
+      if (folder) return folder;
+      return new Response("missing", { status: 404 });
     };
-    await assert.rejects(() => organizeReviewedVideo(videoId, fetchImpl), /02 - Approved Videos could not be found/);
+    try {
+    await assert.rejects(() => organizeReviewedVideo(videoId, fetchImpl), /could not be verified/);
     assert.equal(createdFolders, 0);
     const status = await getPool().query<{ organization_status: string }>("SELECT organization_status FROM videos WHERE id = $1", [videoId]);
     assert.equal(status.rows[0]?.organization_status, "failed");
+    } finally {
+      restoreFolders();
+    }
   });
 });
 
