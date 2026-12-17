@@ -1,4 +1,5 @@
 import { getPool } from "@/server/db/pool";
+import { permissionsConfigured } from "@/server/services/permissions";
 
 export type ConsentVersion = {
   id: number;
@@ -30,4 +31,14 @@ export async function currentConsentVersion(): Promise<ConsentVersion | null> {
 
 export function consentBlockedInProduction(version: ConsentVersion) {
   return process.env.PETLENS_ENV === "production" && version.productionBlocked;
+}
+
+/** Production create fails until PetLens has supplied consent wording and permission codes. Development and tests do not. */
+export async function productionIntakeBlock() {
+  if (process.env.PETLENS_ENV !== "production") return null;
+  const consent = await currentConsentVersion();
+  if (!consent) return "Consent text has not been approved. Nothing was saved.";
+  if (consentBlockedInProduction(consent)) return "Consent text has not been approved for production. Nothing was saved.";
+  if (!(await permissionsConfigured())) return "Usage permissions have not been configured. Nothing was saved.";
+  return null;
 }

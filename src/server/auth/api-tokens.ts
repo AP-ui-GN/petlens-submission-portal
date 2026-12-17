@@ -29,6 +29,7 @@ export async function createApiToken(input: { actorUserId?: number; userId: numb
 export async function principalFromAuthorization(header: string | null) {
   if (!header?.startsWith("Bearer pl_")) return null;
   const secret = header.slice("Bearer pl_".length);
+  if (secret.length < 8) return null;
   const rows = await getPool().query<{
     id: string;
     token_hash: Buffer;
@@ -41,7 +42,8 @@ export async function principalFromAuthorization(header: string | null) {
   }>(
     `SELECT t.id, t.token_hash, t.user_id, t.scopes, t.expires_at, t.revoked_at, u.role, u.status
      FROM api_tokens t JOIN admin_users u ON u.id = t.user_id
-     WHERE t.revoked_at IS NULL AND t.expires_at > now()`,
+     WHERE t.prefix = $1 AND t.revoked_at IS NULL AND t.expires_at > now()`,
+    [secret.slice(0, 8)],
   );
   for (const row of rows.rows) {
     if (!tokenMatches(row.token_hash, secret)) continue;

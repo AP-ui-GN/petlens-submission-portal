@@ -7,7 +7,9 @@ import { readGoogleConfig, connectionCheck, type SubmitResponse } from "@/server
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
-import { rateLimit } from "@/server/rate-limit";
+import { enforceRateLimit } from "@/server/rate-limit";
+import { captchaAllows } from "@/server/security/captcha";
+import { productionIntakeBlock } from "@/server/services/consent";
 import { createResearchSubmission, finalizePortalSubmission, prepareDriveTree } from "@/server/services/submissions";
 import { updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
 import { authorizeSubmission } from "@/server/services/submissions";
@@ -51,6 +53,10 @@ async function handleJson(request: Request) {
   if (intent === "create" && (body.consentAccepted !== true || typeof body.consentBodySha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.consentBodySha256))) {
     return NextResponse.json(failure("Consent is required. Nothing was saved."), { status: 400 });
   }
+  if (intent === "create") {
+    const intakeBlock = await productionIntakeBlock();
+    if (intakeBlock) return NextResponse.json(failure(intakeBlock), { status: 400 });
+  }
   const config = readGoogleConfig();
   if (!config && !driveSkipped()) {
     const blocked = connectionCheck();
@@ -67,9 +73,11 @@ async function handleJson(request: Request) {
   try {
     if (intent === "create") {
       if (!record.success) return NextResponse.json(failure("Researcher information is incomplete. Nothing was saved."), { status: 400 });
-      if (!rateLimit(`create:${clientIp(request)}`, 30, 60_000)) {
+      if (!(await enforceRateLimit(`create:${clientIp(request)}`, 30, 60_000))) {
         return NextResponse.json(failure("Too many submission requests. Wait a moment and try again."), { status: 429 });
       }
+      const captcha = await captchaAllows(typeof body.captchaToken === "string" ? body.captchaToken : undefined);
+      if (!captcha.ok) return NextResponse.json(failure("The abuse check did not pass. Nothing was saved."), { status: 400 });
       const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey : "";
       const consentVersionId = typeof body.consentVersionId === "number" ? body.consentVersionId : Number(body.consentVersionId);
       const consentBodySha256 = typeof body.consentBodySha256 === "string" ? body.consentBodySha256 : "";
@@ -141,12 +149,18 @@ async function handleJson(request: Request) {
         submissionId: saved.submissionId,
         partial: saved.partial,
         syncPending: saved.syncPending,
+        storedInDrive: saved.storedInDrive,
+        videoCount: saved.videoCount,
+        documentCount: saved.documentCount,
+        archiveCount: saved.archiveCount,
+        failedCount: saved.failedCount,
+        organizationName: saved.organizationName,
       };
       return NextResponse.json(response);
     }
   } catch (error) {
     const message = error instanceof SubmissionNotSaved ? error.message : "The submission was not saved.";
-    const status = message.startsWith("Consent") ? 400 : 502;
+    const status = message.startsWith("Consent") || message.startsWith("Usage permissions") ? 400 : 502;
     return NextResponse.json(failure(message), { status });
   }
   return NextResponse.json(failure("The submission could not be read. Nothing was saved."), { status: 400 });
@@ -154,7 +168,7 @@ async function handleJson(request: Request) {
 
 async function handleUpload(request: Request) {
   const config = readGoogleConfig();
-  if (!config) {
+  if (!config && !driveSkipped()) {
     const blocked = connectionCheck();
     return NextResponse.json(blocked.body, { status: blocked.status });
   }

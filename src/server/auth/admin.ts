@@ -1,17 +1,27 @@
 import { randomBytes } from "node:crypto";
+import type { JWTVerifyGetKey } from "jose";
 import { getPool } from "@/server/db/pool";
-import { hashToken, tokenMatches } from "@/server/security/token";
+import { hashToken } from "@/server/security/token";
+import { verifyGoogleIdToken } from "@/server/auth/google-id-token";
+
+export { googleIdTokenProblem } from "@/server/auth/google-id-token";
 
 export type AdminRole = "owner" | "admin" | "reviewer" | "dataset_user";
 
 const SESSION_MS = 12 * 60 * 60 * 1000;
 
-export async function loginAdmin(input: { email: string; idToken?: string; fetchImpl?: typeof fetch; ipHash?: string; userAgent?: string }) {
+export async function loginAdmin(input: {
+  email: string;
+  idToken?: string;
+  keys?: JWTVerifyGetKey;
+  ipHash?: string;
+  userAgent?: string;
+}) {
   if (process.env.PETLENS_ENV === "production" && process.env.PETLENS_ADMIN_DEV_LOGIN === "1") {
     throw new Error("Development admin login is disabled in production.");
   }
   if (input.idToken) {
-    const email = await emailFromGoogleToken(input.idToken, input.fetchImpl ?? fetch);
+    const email = await verifyGoogleIdToken(input.idToken, process.env, input.keys);
     if (email.toLowerCase() !== input.email.toLowerCase()) throw new Error("The Google account does not match.");
   } else if (process.env.PETLENS_ADMIN_DEV_LOGIN !== "1" || process.env.PETLENS_ENV === "production") {
     throw new Error("Google sign-in is required.");
@@ -36,18 +46,22 @@ export async function loginAdmin(input: { email: string; idToken?: string; fetch
   return { sessionId, csrf, role: row.role, userId: Number(row.id) };
 }
 
+export async function endAdminSession(sessionId: string | undefined) {
+  if (!sessionId) return;
+  await getPool().query("UPDATE admin_sessions SET expires_at = now() WHERE id_hash = $1", [hashToken(sessionId)]);
+}
+
 export async function adminFromSession(sessionId: string | undefined) {
   if (!sessionId) return null;
-  const result = await getPool().query<{ id_hash: Buffer; user_id: string; role: AdminRole; status: string; expires_at: Date }>(
-    `SELECT s.id_hash, s.user_id, s.expires_at, u.role, u.status
-     FROM admin_sessions s JOIN admin_users u ON u.id = s.user_id`,
+  const result = await getPool().query<{ user_id: string; role: AdminRole; status: string }>(
+    `SELECT s.user_id, u.role, u.status
+     FROM admin_sessions s JOIN admin_users u ON u.id = s.user_id
+     WHERE s.id_hash = $1 AND s.expires_at > now()`,
+    [hashToken(sessionId)],
   );
-  for (const row of result.rows) {
-    if (new Date(row.expires_at).getTime() < Date.now()) continue;
-    if (row.status !== "active") continue;
-    if (tokenMatches(row.id_hash, sessionId)) return { userId: Number(row.user_id), role: row.role };
-  }
-  return null;
+  const row = result.rows[0];
+  if (!row || row.status !== "active") return null;
+  return { userId: Number(row.user_id), role: row.role };
 }
 
 export function roleAllows(role: AdminRole, action: "review" | "link" | "pii" | "download" | "tokens" | "export") {
@@ -60,18 +74,20 @@ export function roleAllows(role: AdminRole, action: "review" | "link" | "pii" | 
   return matrix[role].includes(action);
 }
 
-async function emailFromGoogleToken(idToken: string, fetchImpl: typeof fetch) {
-  const response = await fetchImpl(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
-  const payload = (await response.json().catch(() => null)) as { email?: string; email_verified?: string } | null;
-  if (!response.ok || !payload?.email || payload.email_verified === "false") throw new Error("Google did not confirm this account.");
-  return payload.email;
-}
-
 export function sessionCookie(sessionId: string, csrf: string) {
   const secure = process.env.PETLENS_ENV === "production" ? "; Secure" : "";
+  const maxAge = SESSION_MS / 1000;
   return [
-    `petlens_admin=${sessionId}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure}`,
-    `petlens_csrf=${csrf}; Path=/; SameSite=Lax; Max-Age=${SESSION_MS / 1000}${secure}`,
+    `petlens_admin=${sessionId}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`,
+    `petlens_csrf=${csrf}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}${secure}`,
+  ];
+}
+
+export function clearedSessionCookies() {
+  const secure = process.env.PETLENS_ENV === "production" ? "; Secure" : "";
+  return [
+    `petlens_admin=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure}`,
+    `petlens_csrf=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0${secure}`,
   ];
 }
 

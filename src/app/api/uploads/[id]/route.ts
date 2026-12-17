@@ -5,11 +5,11 @@ import { parseContentRange } from "@/server/google/ranges";
 import { GoogleDriveStorage } from "@/server/storage/adapters/google-drive";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
-import { rateLimit } from "@/server/rate-limit";
+import { configuredLimit, enforceRateLimit } from "@/server/rate-limit";
 import { getPool } from "@/server/db/pool";
 import { authorizeSubmission } from "@/server/services/submissions";
-import { getUpload, markUploadFailed, publicUpload } from "@/server/uploads/sessions";
-import { acceptDurableChunk, pushStagedBytes } from "@/server/uploads/staging";
+import { getUpload, markUploadFailed, publicUpload, recordChunk } from "@/server/uploads/sessions";
+import { acceptDurableChunk, hashStaged, pushStagedBytes } from "@/server/uploads/staging";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -19,7 +19,7 @@ const MAX_CHUNK = 8 * 256 * 1024;
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!originAllowed(request)) return NextResponse.json({ ok: false, message: "The upload was rejected." }, { status: 403 });
   const ip = clientIp(request);
-  if (!rateLimit(`upload-chunk:${ip}`, 600, 60_000)) {
+  if (!(await enforceRateLimit(`upload-chunk:${ip}`, configuredLimit("UPLOAD_CHUNKS_PER_MINUTE", 20000), 60_000))) {
     return NextResponse.json({ ok: false, message: "Too many upload requests. Wait a moment and try again." }, { status: 429 });
   }
   const { id } = await context.params;
@@ -66,6 +66,10 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   }
   const config = readGoogleConfig();
   if (!config) {
+    if (process.env.PETLENS_SKIP_DRIVE === "1" && process.env.PETLENS_ENV !== "production" && stagedBytes >= session.size) {
+      const sha = await hashStaged(session.id);
+      await recordChunk(session.id, stagedBytes, `local-${session.id}`, sha ?? undefined);
+    }
     const updated = await getUpload(session.id);
     return NextResponse.json({ ok: true, staged: true, ...publicUpload(updated ?? session) });
   }

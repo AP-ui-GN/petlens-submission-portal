@@ -53,6 +53,25 @@ type SessionRow = {
   provider_confirmed_bytes: string;
 };
 
+function containerKind(kind: string) {
+  if (kind === "document") return "documents";
+  if (kind === "archive") return "dataset";
+  return "videos";
+}
+
+async function attachContainer(client: PoolClient, storageObjectId: string, submissionId: string, kind: string) {
+  await client.query(
+    `UPDATE storage_objects
+     SET container_id = containers.id
+     FROM storage_containers containers
+     WHERE storage_objects.id = $1
+       AND storage_objects.container_id IS NULL
+       AND containers.submission_id = $2
+       AND containers.kind = $3`,
+    [storageObjectId, submissionId, containerKind(kind)],
+  );
+}
+
 function mapRow(row: SessionRow): UploadSession {
   let driveSessionUrl: string | null = null;
   if (row.provider_state_enc) {
@@ -144,6 +163,7 @@ export async function reserveUpload(input: {
     ]);
     if (existing.rows[0]) {
       const current = existing.rows[0];
+      if (current.storage_object_id) await attachContainer(client, current.storage_object_id, row.id, current.kind);
       if (current.status === "expired" || current.status === "aborted") {
         const size = Number(current.planned_size);
         if (Number(row.stored_bytes) + Number(row.reserved_bytes) + size > input.maxSubmissionBytes) {
@@ -216,6 +236,7 @@ export async function reserveUpload(input: {
       row.id,
       input.size,
     ]);
+    if (storageObjectId) await attachContainer(client, storageObjectId, row.id, kind);
     const loaded = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.id = $1`, [inserted.rows[0]?.id]);
     const session = loaded.rows[0];
     if (!session) throw new Error("The upload was not started.");
@@ -246,11 +267,11 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
       );
       return;
     }
-    const updated = await client.query<{ submission_id: string; planned_size: string; storage_object_id: string | null }>(
+    const updated = await client.query<{ submission_id: string; planned_size: string; storage_object_id: string | null; kind: string }>(
       `UPDATE upload_sessions
        SET uploaded_bytes = $2, provider_object_id = $3, status = 'completed', last_error = NULL, updated_at = now()
        WHERE id = $1 AND status <> 'completed'
-       RETURNING submission_id, planned_size, storage_object_id`,
+       RETURNING submission_id, planned_size, storage_object_id, kind`,
       [id, uploadedBytes, fileId],
     );
     const row = updated.rows[0];
@@ -262,13 +283,68 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
     if (row.storage_object_id) {
       await client.query(
         `UPDATE storage_objects
-         SET status = 'stored', provider_object_id = $2, stored_at = now(), size_bytes = $3, sha256 = COALESCE($4, sha256)
+         SET status = 'stored', provider_object_id = $2, stored_at = now(), size_bytes = $3, sha256 = COALESCE($4, sha256),
+             container_id = COALESCE(container_id, (
+               SELECT containers.id
+               FROM upload_sessions sessions
+               JOIN storage_containers containers ON containers.submission_id = sessions.submission_id
+                 AND containers.kind = CASE sessions.kind
+                   WHEN 'document' THEN 'documents'
+                   WHEN 'archive' THEN 'dataset'
+                   ELSE 'videos'
+                 END
+               WHERE sessions.storage_object_id = storage_objects.id
+               LIMIT 1
+             ))
          WHERE id = $1`,
         [row.storage_object_id, fileId, uploadedBytes, sha256 ?? null],
       );
     }
-    await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+    if (row.kind !== "archive") {
+      await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+    }
+    if (row.kind === "video" && row.storage_object_id) {
+      const video = await client.query<{ id: string }>("SELECT id::text FROM videos WHERE storage_object_id = $1", [row.storage_object_id]);
+      if (video.rows[0]?.id) {
+        await client.query("INSERT INTO jobs (kind, payload) VALUES ('video.probe', $1::jsonb)", [JSON.stringify({ videoId: Number(video.rows[0].id) })]);
+      }
+    }
   });
+}
+
+export async function releaseArchiveBytes(submissionPublicId: string, clientFileKey: string) {
+  const session = await getPool().query<{ id: string }>(
+    `SELECT u.id
+     FROM upload_sessions u
+     JOIN submissions s ON s.id = u.submission_id
+     WHERE s.public_id = $1 AND u.client_file_key = $2 AND u.kind = 'archive'`,
+    [submissionPublicId, clientFileKey],
+  );
+  const id = session.rows[0]?.id;
+  if (!id) return;
+  await getPool().query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+  await getPool().query(
+    `UPDATE archives
+     SET status = 'extracted', updated_at = now()
+     FROM upload_sessions sessions
+     WHERE sessions.id = $1 AND archives.storage_object_id = sessions.storage_object_id`,
+    [id],
+  );
+}
+
+export async function markArchiveExtractionFailed(submissionPublicId: string, clientFileKey: string) {
+  await getPool().query(
+    `UPDATE archives
+     SET status = 'failed', updated_at = now()
+     FROM upload_sessions sessions
+     JOIN submissions s ON s.id = sessions.submission_id
+     WHERE s.public_id = $1
+       AND sessions.client_file_key = $2
+       AND sessions.kind = 'archive'
+       AND archives.storage_object_id = sessions.storage_object_id
+       AND archives.status <> 'extracted'`,
+    [submissionPublicId, clientFileKey],
+  );
 }
 
 export async function markUploadFailed(id: string, error: string) {

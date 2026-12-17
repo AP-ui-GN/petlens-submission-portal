@@ -6,10 +6,10 @@ export const SPREADSHEET_NAME = "Data - PETLENS FORM";
 /** New rows are appended here. Existing form tabs are never cleared or replaced. */
 export const SUBMISSION_TAB = "SUBMISSIONS";
 
-/** Existing workbook tabs. The portal never writes these. VIDEO INVENTORY is a managed mirror tab. */
-export const PROTECTED_TABS = ["OWNER DATA", "DOG DATA", "CONSENT", "RESPONSES", "BATCH SUBMISSIONS"] as const;
+/** Existing form tabs the generic writer must not create or replace. Observed tabs are updated only by syncObservedWorkbook. RESPONSES is never written. */
+export const PROTECTED_TABS = ["OWNER DATA", "DOG DATA", "CONSENT", "RESPONSES"] as const;
 
-export const INVENTORY_TABS = ["VIDEO INVENTORY", "DOCUMENT INVENTORY", "DOG ENTRIES", "ARCHIVE INVENTORY"] as const;
+export const INVENTORY_TABS = ["VIDEO INVENTORY", "DOCUMENT INVENTORY", "DOG INVENTORY", "DOG ENTRIES", "ARCHIVE INVENTORY"] as const;
 
 export const SHEET_COLUMNS = [
   "ID",
@@ -65,12 +65,28 @@ export type SubmitResponse =
     files?: StoredFileResult[];
   }
   | { ok: true; saved: false; connected: true; submissionId: string; files: StoredFileResult[] }
-  | { ok: true; saved: true; connected: true; submissionId: string; partial: boolean; syncPending: boolean }
+  | {
+      ok: true;
+      saved: true;
+      connected: true;
+      submissionId: string;
+      partial: boolean;
+      syncPending: boolean;
+      storedInDrive: boolean;
+      videoCount: number;
+      documentCount: number;
+      archiveCount: number;
+      failedCount: number;
+      organizationName: string;
+    }
   | { ok: false; saved: false; connected: false; message: string }
   | { ok: false; saved: false; connected: true; message: string }
   | { ok: false; saved: false; connected: true; submissionId: string; files: StoredFileResult[]; message: string };
 
 export function connectionCheck(env: NodeJS.ProcessEnv = process.env): { status: number; body: SubmitResponse } {
+  if (env.PETLENS_ENV !== "production" && env.PETLENS_SKIP_DRIVE === "1") {
+    return { status: 200, body: { ok: true, saved: false, connected: true } };
+  }
   if (!readGoogleConfig(env)) {
     return { status: 503, body: { ok: false, saved: false, connected: false, message: NOT_CONNECTED_MESSAGE } };
   }
@@ -79,7 +95,20 @@ export function connectionCheck(env: NodeJS.ProcessEnv = process.env): { status:
 
 export function isSavedSubmission(
   body: SubmitResponse,
-): body is { ok: true; saved: true; connected: true; submissionId: string; partial: boolean; syncPending: boolean } {
+): body is {
+  ok: true;
+  saved: true;
+  connected: true;
+  submissionId: string;
+  partial: boolean;
+  syncPending: boolean;
+  storedInDrive: boolean;
+  videoCount: number;
+  documentCount: number;
+  archiveCount: number;
+  failedCount: number;
+  organizationName: string;
+} {
   return (
     body.ok === true &&
     body.saved === true &&

@@ -1,9 +1,10 @@
+import { createHash, randomBytes } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import Busboy from "busboy";
+import { getPool } from "@/server/db/pool";
 import { consumeReadable, stagedByteLength } from "@/server/uploads/staging";
 import { getUpload } from "@/server/uploads/sessions";
 
@@ -91,6 +92,16 @@ export async function receiveStagedFile(
           if (declared > maxFileBytes) throw new Error("This file is larger than the upload limit.");
           sessionId = await openSession(fields, filename);
           const existing = await getUpload(sessionId);
+          if (existing?.driveFileId && existing.storageStatus === "uploaded" && !filename.toLowerCase().endsWith(".zip")) {
+            const hash = createHash("sha256");
+            for await (const piece of stream as Readable) hash.update(Buffer.isBuffer(piece) ? piece : Buffer.from(piece));
+            if (existing.storageObjectId) {
+              const stored = await getPool().query<{ sha256: Buffer | null }>("SELECT sha256 FROM storage_objects WHERE id = $1", [existing.storageObjectId]);
+              const previous = stored.rows[0]?.sha256;
+              if (previous && !previous.equals(hash.digest())) throw new Error("This file already has different bytes. Nothing was replaced.");
+            }
+            return;
+          }
           if (existing && existing.uploadedBytes >= existing.size) {
             stream.resume();
             return;

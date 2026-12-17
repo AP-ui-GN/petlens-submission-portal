@@ -100,6 +100,47 @@ describe("drive upload", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("resumes a disk upload after a dropped chunk instead of starting over", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "petlens-drive-resume-"));
+    const filePath = path.join(dir, "long.mp4");
+    const payload = Buffer.alloc(256 * 1024 + 8, 7);
+    await writeFile(filePath, payload);
+    const bodies: Uint8Array[] = [];
+    let uploads = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      const headers = init?.headers as Record<string, string> | undefined;
+      const contentRange = headers?.["content-range"] ?? "";
+      if (url.includes("uploadType=resumable")) {
+        return new Response("{}", { status: 200, headers: { location: "https://upload.example/resume" } });
+      }
+      if (url.includes("/drive/v3/files?")) return json({ files: [] });
+      if (url === "https://www.googleapis.com/drive/v3/files" && init?.method === "POST") return json({ id: "folder" });
+      if (url === "https://upload.example/resume" && contentRange.startsWith("bytes */")) {
+        return new Response(null, { status: 308, headers: { range: "bytes=0-262143" } });
+      }
+      if (url === "https://upload.example/resume") {
+        uploads += 1;
+        bodies.push(await readBody(init?.body));
+        if (uploads === 1) return new Response(null, { status: 308, headers: { range: "bytes=0-262143" } });
+        if (uploads === 2) return new Response("no", { status: 500 });
+        return json({ id: "file-resumed" });
+      }
+      throw new Error(`Unexpected ${init?.method ?? "GET"} ${url}`);
+    };
+    try {
+      const created = await storeDriveFile("token", "folder", "session/long.mp4", filePath, "video/mp4", fetchImpl);
+      assert.equal(created, "file-resumed");
+      assert.equal(uploads, 3);
+      assert.equal(bodies[0]?.byteLength, 256 * 1024);
+      assert.equal(bodies[1]?.byteLength, 8);
+      assert.equal(bodies[2]?.byteLength, 8);
+      assert.equal(Buffer.compare(Buffer.concat([Buffer.from(bodies[0] ?? []), Buffer.from(bodies[2] ?? [])]), payload), 0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 function json(body: unknown) {

@@ -12,7 +12,14 @@ export async function reviewVideo(input: { videoPublicId: string; decision: "app
       `INSERT INTO review_decisions (video_id, decision, reason, decided_by) VALUES ($1, $2, $3, $4)`,
       [row.id, input.decision, input.reason ?? null, input.adminId],
     );
-    await client.query("UPDATE videos SET review_status = $2, updated_at = now() WHERE id = $1", [row.id, input.decision]);
+    const organize = input.decision === "approved" || input.decision === "rejected";
+    await client.query(
+      "UPDATE videos SET review_status = $2, organization_status = CASE WHEN $3 THEN 'pending' ELSE organization_status END, updated_at = now() WHERE id = $1",
+      [row.id, input.decision, organize],
+    );
+    if (organize) {
+      await client.query("INSERT INTO jobs (kind, payload) VALUES ('drive.organize', $1::jsonb)", [JSON.stringify({ videoId: Number(row.id) })]);
+    }
     await client.query(
       `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, before, after)
        VALUES ('admin', $1, 'video.review', 'video', $2, $3::jsonb, $4::jsonb)`,

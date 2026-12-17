@@ -1,0 +1,7 @@
+{
+  "example": true,
+  "code": "example-not-approved",
+  "label": "Example only. Not an official PetLens permission.",
+  "description": "This file shows the JSON shape. It is not an approved permission code.",
+  "disposition": "limited"
+}

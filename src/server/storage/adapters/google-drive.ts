@@ -1,12 +1,13 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { open, stat } from "node:fs/promises";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
 import type { GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { googleJson } from "@/server/google/http";
-import { uploadDriveRange } from "@/server/google/ranges";
+import { queryDriveOffset, uploadDriveRange } from "@/server/google/ranges";
 import { storedObjectName } from "@/server/storage/naming";
 import type { ChunkResult, ContainerRef, ObjectInfo, ObjectRef, StorageProvider } from "@/server/storage/provider";
 
@@ -14,6 +15,8 @@ type DriveFile = { id: string; name: string; mimeType?: string; size?: string; m
 
 export const DATASET_FOLDER_NAME = "Petlens Dataset";
 export const INCOMING_VIDEOS_FOLDER_NAME = "01 - Incoming Videos";
+export const APPROVED_VIDEOS_FOLDER_NAME = "02 - Approved Videos";
+export const REJECTED_VIDEOS_FOLDER_NAME = "03 - Rejected Videos";
 
 const DRIVE_CAPABILITIES = {
   resumableUploads: true,
@@ -153,6 +156,31 @@ export class GoogleDriveStorage implements StorageProvider {
   }
 }
 
+export async function downloadDriveFile(token: string, fileId: string, destPath: string, fetchImpl: typeof fetch) {
+  const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!response.ok || !response.body) throw new SubmissionNotSaved("Drive did not return the stored archive.");
+  await pipeline(Readable.fromWeb(response.body as import("stream/web").ReadableStream<Uint8Array>), createWriteStream(destPath));
+}
+
+export async function findDatasetChildFolder(token: string, name: string, fetchImpl: typeof fetch) {
+  const datasets = await queryDrive(
+    token,
+    `name='${escapeDriveQuery(DATASET_FOLDER_NAME)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+    fetchImpl,
+  );
+  const dataset = datasets[0];
+  if (!dataset) throw new SubmissionNotSaved("The Drive folder Petlens Dataset could not be found. Nothing was moved.");
+  const children = await queryDrive(
+    token,
+    `name='${escapeDriveQuery(name)}' and '${dataset.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+    fetchImpl,
+  );
+  if (!children[0]) throw new SubmissionNotSaved(`The Drive folder ${name} could not be found. Nothing was moved.`);
+  return children[0].id;
+}
+
 export async function findIncomingVideosFolder(token: string, fetchImpl: typeof fetch) {
   const configured = process.env.GOOGLE_INCOMING_FOLDER_ID?.trim();
   if (configured) return configured;
@@ -265,19 +293,62 @@ export async function deleteDriveFile(token: string, fileId: string, fetchImpl: 
   if (!response.ok) throw new SubmissionNotSaved("Drive did not remove the empty submission folder.");
 }
 
+const DRIVE_UPLOAD_CHUNK = 256 * 1024;
+
+export function sessionDriveUploader(token: string, fetchImpl: typeof fetch) {
+  return {
+    name: "gdrive",
+    async beginUpload(req: { container: { id: string }; storedName: string; size: number; mimeType: string; tags: Record<string, string> }) {
+      return { providerState: await startResumable(token, req.container.id, req.storedName, req.mimeType, req.size, req.tags, fetchImpl) };
+    },
+    async uploadChunk(req: { providerState: string; offset: number; bytes: Uint8Array; total: number }) {
+      const pushed = await uploadDriveRange(req.providerState, req.offset, req.offset + req.bytes.byteLength - 1, req.total, req.bytes, fetchImpl);
+      if (!pushed.fileId) return { status: "more" as const, nextOffset: pushed.uploadedBytes };
+      return {
+        status: "complete" as const,
+        nextOffset: pushed.uploadedBytes,
+        object: { ref: { provider: "gdrive", id: pushed.fileId }, size: pushed.uploadedBytes },
+      };
+    },
+  };
+}
+
 async function uploadFromDisk(token: string, parentId: string, name: string, diskPath: string, mime: string, fetchImpl: typeof fetch) {
   const size = (await stat(diskPath)).size;
   const location = await startResumable(token, parentId, name, mime, size, {}, fetchImpl);
-  const body = Readable.toWeb(createReadStream(diskPath, { highWaterMark: 64 * 1024 })) as ReadableStream;
-  const uploaded = await fetchImpl(location, {
-    method: "PUT",
-    headers: { "content-length": String(size), "content-type": mime },
-    body,
-    duplex: "half",
-  } as RequestInit);
-  const payload = (await uploaded.json().catch(() => null)) as { id?: string } | null;
-  if (!uploaded.ok || !payload?.id) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
-  return payload.id;
+  const file = await open(diskPath, "r");
+  try {
+    let offset = 0;
+    let failures = 0;
+    while (offset < size) {
+      const length = Math.min(DRIVE_UPLOAD_CHUNK, size - offset);
+      const buffer = Buffer.alloc(length);
+      const read = await file.read(buffer, 0, length, offset);
+      if (read.bytesRead !== length) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+      try {
+        const pushed = await uploadDriveRange(location, offset, offset + length - 1, size, buffer, fetchImpl);
+        if (pushed.uploadedBytes < offset) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+        if (!pushed.fileId && pushed.uploadedBytes === offset) {
+          failures += 1;
+          if (failures > 2) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+          continue;
+        }
+        failures = 0;
+        offset = pushed.uploadedBytes;
+        if (pushed.fileId) return pushed.fileId;
+      } catch (error) {
+        failures += 1;
+        if (failures > 2) {
+          if (error instanceof SubmissionNotSaved) throw error;
+          throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
+        }
+        offset = await queryDriveOffset(location, size, fetchImpl);
+      }
+    }
+  } finally {
+    await file.close();
+  }
+  throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
 }
 
 async function startResumable(
@@ -308,10 +379,33 @@ async function startResumable(
   return location;
 }
 
+const MAX_DRIVE_PAGES = 20;
+
 async function queryDrive(token: string, query: string, fetchImpl: typeof fetch) {
-  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,size,md5Checksum,appProperties)&pageSize=1000`;
-  const payload = await googleJson<{ files?: DriveFile[] }>(fetchImpl, url, token);
-  return payload.files ?? [];
+  const files: DriveFile[] = [];
+  const seenIds = new Set<string>();
+  const seenTokens = new Set<string>();
+  let pageToken = "";
+  for (let page = 0; page < MAX_DRIVE_PAGES; page += 1) {
+    if (pageToken) {
+      if (seenTokens.has(pageToken)) return files;
+      seenTokens.add(pageToken);
+    }
+    const url =
+      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}` +
+      "&fields=nextPageToken,files(id,name,mimeType,size,md5Checksum,appProperties)&pageSize=1000" +
+      (pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : "");
+    const payload = await googleJson<{ files?: DriveFile[]; nextPageToken?: string }>(fetchImpl, url, token);
+    for (const file of payload.files ?? []) {
+      if (!file.id || seenIds.has(file.id)) continue;
+      seenIds.add(file.id);
+      files.push(file);
+    }
+    const next = payload.nextPageToken ?? "";
+    if (!next) return files;
+    pageToken = next;
+  }
+  throw new SubmissionNotSaved("Drive returned too many pages. The folder list is incomplete.");
 }
 
 function escapeDriveQuery(value: string) {

@@ -7,6 +7,7 @@ import { DogPanel, type DogDraft } from "@/components/dog-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { assignFileKey, fileFingerprint, readFileKeyMap } from "@/lib/file-keys";
 import { isSubmissionPublicId } from "@/lib/ids";
 import { formatFileSize } from "@/lib/files";
 import { notesSchema } from "@/lib/notes";
@@ -43,7 +44,7 @@ const emptyResearcher: Researcher = {
   researchDetails: "",
 };
 
-export function SubmissionForm() {
+export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: number }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [researcher, setResearcher] = useState<Researcher>(emptyResearcher);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -57,12 +58,13 @@ export function SubmissionForm() {
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
-  const [syncPending, setSyncPending] = useState(false);
+  const [receipt, setReceipt] = useState<Extract<SubmitResponse, { saved: true }> | null>(null);
   const [consent, setConsent] = useState(false);
   const [consentBody, setConsentBody] = useState<string | null>(null);
   const [consentVersionId, setConsentVersionId] = useState<number | null>(null);
   const [consentBodySha256, setConsentBodySha256] = useState<string | null>(null);
   const [consentBlocked, setConsentBlocked] = useState<string | null>(null);
+  const [permissionsConfigured, setPermissionsConfigured] = useState(false);
   const [dogs, setDogs] = useState<DogDraft[]>([]);
   const [fileDogs, setFileDogs] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
@@ -90,17 +92,11 @@ export function SubmissionForm() {
   }
 
   function fileClientKey(file: File, entryName: string, taken: Set<string>) {
-    const fingerprint = `${file.name}:${file.size}:${file.lastModified}:${entryName}`;
-    const raw = sessionStorage.getItem("petlens-file-keys");
-    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-    let key = map[fingerprint];
-    if (!key || taken.has(key)) {
-      key = crypto.randomUUID();
-      if (!map[fingerprint]) map[fingerprint] = key;
-    }
-    taken.add(key);
-    sessionStorage.setItem("petlens-file-keys", JSON.stringify(map));
-    return key;
+    const assigned = assignFileKey(readFileKeyMap(sessionStorage.getItem("petlens-file-keys")), fileFingerprint(file, entryName), taken, () =>
+      crypto.randomUUID(),
+    );
+    sessionStorage.setItem("petlens-file-keys", JSON.stringify(assigned.map));
+    return assigned.key;
   }
 
   async function addResearchFiles(list: File[]) {
@@ -139,7 +135,14 @@ export function SubmissionForm() {
       return;
     }
     const consentResponse = await fetch("/api/consent");
-    const consentJson = (await consentResponse.json()) as { ok?: boolean; versionId?: number; body?: string; bodySha256?: string; productionBlocked?: boolean };
+    const consentJson = (await consentResponse.json()) as {
+      ok?: boolean;
+      versionId?: number;
+      body?: string;
+      bodySha256?: string;
+      productionBlocked?: boolean;
+      permissionsConfigured?: boolean;
+    };
     if (!consentResponse.ok || !consentJson.versionId || !consentJson.body || !consentJson.bodySha256) {
       setNotice("Consent text is not available. Nothing was saved.");
       return;
@@ -150,6 +153,7 @@ export function SubmissionForm() {
     setConsentBody(consentJson.body);
     setConsentBodySha256(consentJson.bodySha256);
     setConsentBlocked(consentJson.productionBlocked ? "This consent text is a placeholder and is blocked in production." : null);
+    setPermissionsConfigured(consentJson.permissionsConfigured === true);
     setNotice(null);
     setStep(2);
   }
@@ -203,10 +207,10 @@ export function SubmissionForm() {
       const saved = await finalize(failed.length);
       if (!saved) return;
       if (saved.partial || failed.length > 0) {
-        setNotice(`Submission ${saved.submissionId} is recorded. Retry the files that failed.`);
+        setNotice(`Submission ${saved.submissionId} is recorded and is awaiting review. Completed files were kept. Retry the files that failed.`);
         return;
       }
-      setSyncPending(saved.syncPending);
+      setReceipt(saved);
       setConfirmedId(saved.submissionId);
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
@@ -264,9 +268,9 @@ export function SubmissionForm() {
   async function uploadSources(items: LocalFile[], onlySource?: string) {
       const submissionId = await ensureSubmission();
       const token = tokenRef.current ?? "";
-      return runUploadQueue(
+        return runUploadQueue(
         items,
-        1,
+        Math.min(Math.max(uploadConcurrency, 1), 4),
         async (sourceKey) => {
           const source = filesRef.current.find((item) => item.sourceKey === sourceKey);
           if (!source) throw new Error("The file is no longer in the queue.");
@@ -307,17 +311,29 @@ export function SubmissionForm() {
     return result;
   }
 
-  if (confirmedId) {
+  if (confirmedId && receipt) {
     return (
       <FormFrame step={2}>
         <h1 className="text-2xl font-semibold text-navy">Submission received</h1>
-        <p className="mt-3 text-sm text-muted">
-          {syncPending
-            ? "The files were saved in Drive. The spreadsheet update is still pending, so those files do not need to be uploaded again."
-            : "The files and the sheet row were saved."}
+        <p className="mt-3 text-sm leading-6 text-muted">
+          PetLens has received this submission. It has not been reviewed, approved, or added to the research dataset.
         </p>
-        <p className="mt-6 text-sm text-navy">
-          Submission ID <span className="font-semibold">{confirmedId}</span>
+        <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
+          <SummaryItem label="Submission ID" value={receipt.submissionId} />
+          <SummaryItem label="Organization" value={receipt.organizationName || "Not recorded"} />
+          <SummaryItem label="Videos received" value={String(receipt.videoCount)} />
+          <SummaryItem label="Documents received" value={String(receipt.documentCount)} />
+          <SummaryItem label="Archives received" value={String(receipt.archiveCount)} />
+          <SummaryItem label="Files still needing attention" value={String(receipt.failedCount)} />
+          <SummaryItem label="Storage" value={receipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
+          <SummaryItem
+            label="Spreadsheet"
+            value={receipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
+          />
+          <SummaryItem label="Status" value="Received, awaiting review" />
+        </dl>
+        <p className="mt-6 text-sm leading-6 text-muted">
+          An administrator reviews the files next. Receiving an upload does not approve it for research use.
         </p>
       </FormFrame>
     );
@@ -527,6 +543,11 @@ export function SubmissionForm() {
             </div>
             <div className="border border-line bg-surface px-4 py-4">
               <h2 className="text-sm font-semibold text-navy">Summary</h2>
+              <p className="mt-2 text-sm leading-6 text-muted">
+                {permissionsConfigured
+                  ? "Permission codes are configured. Leaving one blank does not grant dataset access."
+                  : "Usage permission codes have not been supplied yet. Leaving them blank does not grant dataset access."}
+              </p>
               <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                 <SummaryItem label="Name" value={researcher.fullName} />
                 <SummaryItem label="Email" value={researcher.email} />

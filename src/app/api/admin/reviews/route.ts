@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { adminFromSession, csrfMatches, roleAllows } from "@/server/auth/admin";
-import { originAllowed } from "@/server/security/origin";
+import { originAllowed, redirectTo } from "@/server/security/origin";
 import { reviewVideo } from "@/server/services/review";
 
 export const dynamic = "force-dynamic";
@@ -10,13 +10,25 @@ export async function POST(request: Request) {
   const session = cookieValue(request, "petlens_admin");
   const admin = await adminFromSession(session);
   if (!admin || !roleAllows(admin.role, "review")) return NextResponse.json({ ok: false, message: "Not allowed." }, { status: 403 });
-  if (!csrfMatches(cookieValue(request, "petlens_csrf"), request.headers.get("x-petlens-csrf") ?? undefined)) {
+  const contentType = request.headers.get("content-type") ?? "";
+  const form = contentType.includes("application/json") ? null : await request.formData().catch(() => null);
+  const json = form
+    ? null
+    : ((await request.json().catch(() => null)) as { videoId?: string; decision?: "approved" | "rejected" | "testing" | "on_hold"; reason?: string; csrf?: string; submission?: string } | null);
+  const csrf = request.headers.get("x-petlens-csrf") ?? String(form?.get("csrf") ?? json?.csrf ?? "");
+  if (!csrfMatches(cookieValue(request, "petlens_csrf"), csrf || undefined)) {
     return NextResponse.json({ ok: false, message: "The request was rejected." }, { status: 403 });
   }
-  const body = (await request.json().catch(() => null)) as { videoId?: string; decision?: "approved" | "rejected" | "testing" | "on_hold"; reason?: string } | null;
-  if (!body?.videoId || !body.decision) return NextResponse.json({ ok: false, message: "The review is incomplete." }, { status: 400 });
+  const videoId = String(form?.get("videoId") ?? json?.videoId ?? "");
+  const decision = String(form?.get("decision") ?? json?.decision ?? "") as "approved" | "rejected" | "testing" | "on_hold";
+  const reason = String(form?.get("reason") ?? json?.reason ?? "");
+  const submission = String(form?.get("submission") ?? json?.submission ?? "");
+  if (!videoId || !["approved", "rejected", "testing", "on_hold"].includes(decision)) {
+    return NextResponse.json({ ok: false, message: "The review is incomplete." }, { status: 400 });
+  }
   try {
-    const saved = await reviewVideo({ videoPublicId: body.videoId, decision: body.decision, reason: body.reason, adminId: admin.userId });
+    const saved = await reviewVideo({ videoPublicId: videoId, decision, reason, adminId: admin.userId });
+    if (form) return redirectTo(request, `/admin?submission=${encodeURIComponent(submission)}`);
     return NextResponse.json({ ok: true, ...saved });
   } catch (error) {
     return NextResponse.json({ ok: false, message: error instanceof Error ? error.message : "The review was not saved." }, { status: 400 });

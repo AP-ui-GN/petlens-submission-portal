@@ -11,11 +11,11 @@ import type { FileOutcome } from "@/lib/upload-session";
 import type { GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
-import { findSubmissionFolder, storeDriveFile } from "@/server/storage/adapters/google-drive";
+import { downloadDriveFile, findSubmissionFolder, sessionDriveUploader } from "@/server/storage/adapters/google-drive";
 import { authorizeSubmission, prepareDriveTree } from "@/server/services/submissions";
 import { receiveStagedFile } from "@/server/uploads/incoming";
-import { recordChunk, reserveUpload } from "@/server/uploads/sessions";
-import { hashStaged, materializeStaged, stageLocalFile } from "@/server/uploads/staging";
+import { getUpload, markArchiveExtractionFailed, recordChunk, releaseArchiveBytes, reserveUpload } from "@/server/uploads/sessions";
+import { materializeStaged, pushStagedBytes, stageLocalFile } from "@/server/uploads/staging";
 import { extractArchive, fileStartsWithZipMagic } from "@/server/uploads/extract-zip";
 import { entryClientKeys } from "@/server/uploads/zip-identity";
 
@@ -25,7 +25,7 @@ export async function openSubmission(input: { config: GoogleConfig; submissionId
 }
 
 export async function uploadOneFile(input: {
-  config: GoogleConfig;
+  config: GoogleConfig | null;
   request: Request;
   limits: UploadLimits;
   fetchImpl?: typeof fetch;
@@ -55,14 +55,22 @@ export async function uploadOneFile(input: {
   const submissionId = received.fields.submissionId?.trim() ?? "";
   const access = await authorizeSubmission(submissionId, received.fields.uploadToken ?? "");
   if (!access) throw new SubmissionNotSaved("The submission id is missing. Nothing was saved.");
+  if (!input.config) return storeLocally(received, input.limits);
   const token = await requestAccessToken(input.config, fetchImpl);
   const containers = await containerMap(access.id);
   const folderId = containers.root ?? (await findSubmissionFolder(token, submissionId, fetchImpl));
   if (!folderId) throw new SubmissionNotSaved("The submission folder is missing. Nothing was saved.");
+  const finished = await getUpload(received.sessionId);
+  if (finished?.driveFileId && finished.storageStatus === "uploaded" && fileExtension(received.filename) !== ".zip") {
+    return { submissionId, ok: true, files: [{ name: received.filename, ok: true, fileId: finished.driveFileId, size: finished.size }] };
+  }
   const directory = await mkdtemp(path.join(tmpdir(), "petlens-cache-"));
   try {
     const cached = path.join(directory, "staged.bin");
-    await materializeStaged(received.sessionId, cached);
+    const stagedBytes = await materializeStaged(received.sessionId, cached);
+    if (stagedBytes === 0 && finished?.driveFileId && fileExtension(received.filename) === ".zip") {
+      await downloadDriveFile(token, finished.driveFileId, cached, fetchImpl);
+    }
     const name = received.filename;
     const size = Number(received.fields.size);
     if ((await fileStartsWithZipMagic(cached)) || fileExtension(name) === ".zip") {
@@ -116,6 +124,63 @@ async function containerMap(submissionInternalId: number) {
   return map;
 }
 
+async function storeLocally(received: { sessionId: string; filename: string; fields: Record<string, string> }, limits: UploadLimits) {
+  const submissionId = received.fields.submissionId?.trim() ?? "";
+  const directory = await mkdtemp(path.join(tmpdir(), "petlens-local-"));
+  try {
+    const cached = path.join(directory, "staged.bin");
+    await materializeStaged(received.sessionId, cached);
+    const name = received.filename;
+    const size = Number(received.fields.size);
+    const digest = await hashFile(cached);
+    await recordChunk(received.sessionId, size, `local-${received.sessionId}`, digest);
+    if (!(await fileStartsWithZipMagic(cached)) && fileExtension(name) !== ".zip") {
+      const classified = classifyDatasetFile(name, size);
+      if (classified.kind === "rejected") {
+        return { submissionId, ok: false, files: [{ name, ok: false, message: classified.reason }] };
+      }
+      return { submissionId, ok: true, files: [{ name, ok: true, fileId: `local-${received.sessionId}`, kind: classified.kind, size }] };
+    }
+    const extracted = await extractArchive(cached, directory, limits, 0, { entries: 0, bytes: 0 }, limits.maxArchiveExpandedBytes, name);
+    const supplied = parseSupplied(received.fields.entries);
+    const keys = entryClientKeys(received.fields.clientFileKey || name, extracted.map((entry) => entry.name), supplied);
+    const files: FileOutcome[] = [{ name, ok: true, fileId: `local-${received.sessionId}`, size }];
+    for (const [index, entry] of extracted.entries()) {
+      const assigned = keys[index];
+      if (!entry.path || entry.message || !assigned) {
+        files.push({ name: entry.name, ok: false, message: entry.message ?? "The file was not uploaded." });
+        continue;
+      }
+      const bytes = (await stat(entry.path)).size;
+      const session = await reserveUpload({
+        submissionId,
+        clientFileKey: assigned.clientFileKey,
+        name: entry.name,
+        relativePath: entry.name,
+        category: entry.kind === "document" ? "document" : "video",
+        size: bytes,
+        mimeType: mimeTypeFor(entry.name),
+        maxSubmissionBytes: limits.maxSubmissionBytes,
+      });
+      if (!session.driveFileId) {
+        await recordChunk(session.id, bytes, `local-${session.id}`, await hashFile(entry.path));
+      }
+      files.push({ name: entry.name, ok: true, fileId: session.driveFileId ?? `local-${session.id}`, kind: entry.kind, size: bytes });
+      if (received.fields.clientFileKey && isUuid(received.fields.clientFileKey)) {
+        await rememberArchiveEntry(submissionId, received.fields.clientFileKey, assigned.clientFileKey, entry.name, entry.kind === "document" ? "document" : "video");
+      }
+    }
+    const entries = files.filter((file) => file.name !== name);
+    if (received.fields.clientFileKey && isUuid(received.fields.clientFileKey)) {
+      if (entries.length > 0 && entries.every((file) => file.ok)) await releaseArchiveBytes(submissionId, received.fields.clientFileKey);
+      else await markArchiveExtractionFailed(submissionId, received.fields.clientFileKey);
+    }
+    return { submissionId, ok: files.every((file) => file.ok), files };
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 async function storeNamedFile(
   token: string,
   folderId: string,
@@ -138,19 +203,21 @@ async function storeNamedFile(
     mimeType: mime,
     maxSubmissionBytes: context.limits.maxSubmissionBytes,
   });
-  const digest = await hashFile(diskPath);
   if (session.driveFileId) {
     const previous = await storedSha(session.storageObjectId);
+    const digest = await hashFile(diskPath);
     if (previous && !previous.equals(digest)) {
       throw new SubmissionNotSaved("This file already has different bytes. Nothing was replaced.");
     }
     return session.driveFileId;
   }
   if (session.uploadedBytes < session.size) await stageLocalFile(session.id, diskPath);
-  const stagedDigest = (await hashStaged(session.id)) ?? digest;
-  const fileId = await storeDriveFile(token, folderId, name, diskPath, mime, fetchImpl, session.storedName ?? undefined);
-  await recordChunk(session.id, session.size, fileId, stagedDigest);
-  return fileId;
+  const pushed = await pushStagedBytes({
+    sessionId: session.id,
+    provider: sessionDriveUploader(token, fetchImpl),
+    containerId: folderId,
+  });
+  return pushed.fileId;
 }
 
 async function storeArchive(
@@ -237,11 +304,37 @@ async function storeArchive(
       );
       acceptedBytes += bytes;
       outcomes.push({ name: entry.name, ok: true, fileId, kind: entry.kind, size: bytes });
+      if (context.clientFileKey && isUuid(context.clientFileKey)) {
+        await rememberArchiveEntry(context.submissionId, context.clientFileKey, assigned.clientFileKey, entry.name, entry.kind === "document" ? "document" : "video");
+      }
     } catch (error) {
       outcomes.push({ name: entry.name, ok: false, message: fileError(error, entry.name) });
     }
   }
+  if (context.clientFileKey && isUuid(context.clientFileKey)) {
+    const archiveStored = outcomes.some((item) => item.name === archiveName && item.ok);
+    const entries = outcomes.filter((item) => item.name !== archiveName);
+    const complete = archiveStored && entries.length > 0 && entries.every((item) => item.ok);
+    if (complete) await releaseArchiveBytes(context.submissionId, context.clientFileKey);
+    else if (archiveStored) await markArchiveExtractionFailed(context.submissionId, context.clientFileKey);
+  }
   return outcomes;
+}
+
+async function rememberArchiveEntry(submissionPublicId: string, archiveKey: string, entryKey: string, entryName: string, kind: "video" | "document") {
+  const table = kind === "document" ? "documents" : "videos";
+  await getPool().query(
+    `UPDATE ${table} AS files
+     SET source_archive_id = archives.id, archive_entry_path = $4, updated_at = now()
+     FROM archives
+     JOIN submissions s ON s.id = archives.submission_id
+     JOIN upload_sessions sessions ON sessions.storage_object_id = archives.storage_object_id
+     WHERE s.public_id = $1
+       AND sessions.client_file_key = $2
+       AND files.client_file_key = $3
+       AND files.submission_id = s.id`,
+    [submissionPublicId, archiveKey, entryKey, entryName],
+  );
 }
 
 function parseSupplied(raw: string | undefined) {

@@ -6,6 +6,7 @@ export async function googleJson<T>(
   token: string,
   body?: unknown,
   method?: "POST" | "PUT" | "PATCH" | "DELETE",
+  attempt = 0,
 ): Promise<T> {
   const response = await fetchImpl(url, {
     method: method ?? (body === undefined ? "GET" : "POST"),
@@ -20,6 +21,9 @@ export async function googleJson<T>(
     return undefined as T;
   }
   const payload = (await response.json().catch(() => null)) as T | null;
+  if (!response.ok && (response.status === 429 || response.status >= 500) && attempt < 2) {
+    return googleJson(fetchImpl, url, token, body, method, attempt + 1);
+  }
   if (!response.ok || payload === null) {
     const message = url.includes("sheets.googleapis.com")
       ? "Google Sheets did not record the submission. Nothing was confirmed."
