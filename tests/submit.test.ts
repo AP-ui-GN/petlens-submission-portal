@@ -25,6 +25,13 @@ describe("submission gate", () => {
     assert.equal("submissionId" in result.body, false);
   });
 
+  it("treats a local drive skip as connected and unsaved", () => {
+    const result = connectionCheck({ PETLENS_SKIP_DRIVE: "1" } as unknown as NodeJS.ProcessEnv);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.connected, true);
+    assert.equal(result.body.saved, false);
+  });
+
   it("does not treat a credential check as a saved submission", () => {
     const result = connectionCheck({
       ...process.env,

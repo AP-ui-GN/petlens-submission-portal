@@ -3,11 +3,11 @@ import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { getPool } from "@/server/db/pool";
 import { withTransaction } from "@/server/db/tx";
 import type { GoogleConfig } from "@/server/google/config";
-import { requestAccessToken } from "@/server/google/auth";
+import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { submissionRow, upsertSubmissionRow } from "@/server/google/submit";
 import { ensureSubmissionTree } from "@/server/storage/adapters/google-drive";
-import { consentBlockedInProduction, currentConsentVersion } from "@/server/services/consent";
+import { currentConsentVersion, productionIntakeBlock } from "@/server/services/consent";
 import { applyDogPlan, type DogPlan } from "@/server/services/identity";
 import { hashToken, newSecretToken, tokenMatches } from "@/server/security/token";
 
@@ -23,17 +23,22 @@ export type CreateInput = {
   notes: string;
   idempotencyKey: string;
   consentVersionId: number;
+  consentAccepted: boolean;
+  consentBodySha256: string;
 };
 
 export async function createResearchSubmission(input: CreateInput) {
   if (!isUuid(input.idempotencyKey)) throw new SubmissionNotSaved("The submission could not be started. Nothing was saved.");
+  if (input.consentAccepted !== true) throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
   const consent = await currentConsentVersion();
   if (!consent || consent.id !== input.consentVersionId) {
     throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
   }
-  if (consentBlockedInProduction(consent)) {
-    throw new SubmissionNotSaved("Consent text has not been approved for production. Nothing was saved.");
+  if (input.consentBodySha256.toLowerCase() !== consent.bodySha256.toLowerCase()) {
+    throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
   }
+  const intakeBlock = await productionIntakeBlock();
+  if (intakeBlock) throw new SubmissionNotSaved(intakeBlock);
   try {
     return await withTransaction((client) => insertSubmission(client, input, consent.bodyText));
   } catch (error) {
@@ -173,6 +178,7 @@ export async function rememberContainers(
 
 export async function prepareDriveTree(config: GoogleConfig, submissionId: string, fetchImpl: typeof fetch = fetch) {
   const token = await requestAccessToken(config, fetchImpl);
+  await assertPetLensAccount(token, fetchImpl);
   const tree = await ensureSubmissionTree(token, submissionId, fetchImpl);
   await rememberContainers(submissionId, tree);
   return tree;
@@ -202,17 +208,30 @@ export async function finalizePortalSubmission(input: {
     "SELECT intake_status, is_partial FROM submissions WHERE id = $1",
     [access.id],
   );
-  if (existing.rows[0]?.intake_status === "finalized") {
-    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending: false, alreadyFinalized: true };
-  }
-  const counts = await getPool().query<{ videos: string; documents: string }>(
+  const counts = await getPool().query<{ videos: string; documents: string; archives: string; drive_files: string }>(
     `SELECT
        (SELECT COUNT(*) FROM videos WHERE submission_id = $1 AND deleted_at IS NULL)::text AS videos,
-       (SELECT COUNT(*) FROM documents WHERE submission_id = $1 AND deleted_at IS NULL)::text AS documents`,
+       (SELECT COUNT(*) FROM documents WHERE submission_id = $1 AND deleted_at IS NULL)::text AS documents,
+       (SELECT COUNT(*) FROM archives WHERE submission_id = $1)::text AS archives,
+       (SELECT COUNT(*) FROM storage_objects so JOIN storage_containers c ON c.id = so.container_id
+         WHERE c.submission_id = $1 AND so.provider_object_id IS NOT NULL AND so.provider_object_id NOT LIKE 'local-%')::text AS drive_files`,
     [access.id],
   );
   const videoCount = Number(counts.rows[0]?.videos ?? 0);
   const documentCount = Number(counts.rows[0]?.documents ?? 0);
+  const archiveCount = Number(counts.rows[0]?.archives ?? 0);
+  const storedInDrive = Number(counts.rows[0]?.drive_files ?? 0) > 0;
+  const receipt = {
+    videoCount,
+    documentCount,
+    archiveCount,
+    storedInDrive,
+    failedCount: input.failedCount,
+    organizationName: input.record.organizationName,
+  };
+  if (existing.rows[0]?.intake_status === "finalized") {
+    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending: false, alreadyFinalized: true, ...receipt };
+  }
   const stored = await getPool().query<{ stored: string }>(
     "SELECT COUNT(*)::text AS stored FROM upload_sessions WHERE submission_id = $1 AND status = 'completed'",
     [access.id],
@@ -278,7 +297,7 @@ export async function finalizePortalSubmission(input: {
     `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
     [access.id, partial],
   );
-  return { submissionId: input.submissionId, partial, syncPending, alreadyFinalized: false };
+  return { submissionId: input.submissionId, partial, syncPending, alreadyFinalized: false, ...receipt };
 }
 
 export function dailyByteLimit() {

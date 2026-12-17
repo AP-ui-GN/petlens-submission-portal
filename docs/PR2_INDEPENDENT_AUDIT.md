@@ -4,7 +4,30 @@ Audit of pull request [#2](https://github.com/AP-ui-GN/petlens-submission-portal
 
 This pass re-ran the automated suite and a separate synthetic-data script against PostgreSQL. It did not merge the pull request, deploy the app, or call the live Google Drive or Sheets APIs. No Google OAuth variables were present in the environment.
 
-**Verdict: NOT READY TO MERGE**
+**Verdict at audit time: NOT READY TO MERGE**
+
+## Remediation
+
+Fixes for the confirmed findings are on `cursor/pr2-audit-fixes-e680`. The sections below are the original audit and stay as the record of what was wrong. This table is what changed afterward.
+
+| Finding | What was wrong | What changed | Tests | Still untested |
+|---|---|---|---|---|
+| Partial video bytes | Only the offset and Drive URL were stored | Chunks are inserted into `upload_chunks` in the same transaction that advances the offset | `tests/fixes/audit-fixes.test.ts` restart via a second process, 1 MiB-plus streaming hash | A multi-gigabyte transfer. Live Drive |
+| Dead Drive session | The stored URL was reused forever | `pushStagedBytes` clears the URL and sends the staged rows to a new provider session | Fake provider that rejects the first session | Live Google resumable expiry |
+| Expired session budget | Reuse did not reserve the bytes again | Expired or aborted sessions reserve their size again | Expired session returns to `uploading` with `reserved_bytes` 25 | None for this case |
+| Duplicate ZIP names | One file id was reported for two entries | Each entry occurrence gets its own key. Different bytes are not replaced | Two `walk.mp4` entries, different checksums and file ids | Live Drive |
+| ZIP overall success | A failed entry could still look successful | Response `ok` is false when any entry failed | `../evil.mp4` plus `ok.mp4` | Browser display of that response |
+| Nested ZIP folders | Not proven | `dogs/walk.mp4` and `other/walk.mp4` both stored | Same test file | Live Drive |
+| SHA-256 null | No hash was stored | Hash is computed from staged rows, one chunk at a time, and written on completion | Known payload and identical nested files | Download of a live Drive object |
+| Consent checkbox | Version id alone created a submission | The API requires `consentAccepted: true` and the current version's SHA-256 | Direct `POST /api/submissions` without the hash returns 400 | A browser click-through of the new field |
+| Signed URL after revoke | `/files` did not recheck the token | `authorizeFileRequest` loads the token and grant on every request | Revoked grant returns 404. Revoked token returns 401 | A live byte download |
+| Tokens for dataset users | `createApiToken` required the token user to be an owner | An owner can mint a token for another role, narrowed by that role | Dataset-user token in the grant test | The admin UI for minting |
+| `access_grants` unused | The table was never read | Dataset users need an active grant. `revoked_at` blocks the next request | Grant then revoke | A grant limited to one dog against a second dog, beyond the helper test |
+| App used superuser | Runtime connected as `postgres` | Runtime URL is `petlens_app`. Migrations use `DATABASE_MIGRATE_URL` | `current_user` is `petlens_app`. `CREATE`, `DROP`, and `DELETE` on consent rows fail | A production password rotation |
+| ZIP only on `/tmp` | The request temp directory was the only copy | The ZIP is staged in `upload_chunks` first. `/tmp/petlens-cache-*` is rebuilt from those rows and deleted afterward | Materialize after staging, and the ZIP tests above | Killing the process in the middle of a multi-gigabyte ZIP |
+| Docker | Image was not run | Comments now state the external database requirement. The image was not built here | None | `docker build` and container health |
+
+Live Google Drive and Sheets are still not tested. Multi-gigabyte transfers and a hundreds-of-files browser session were not run. The placeholder consent text is still in place.
 
 ## Classification
 

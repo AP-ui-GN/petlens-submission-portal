@@ -16,6 +16,7 @@ export async function GET(request: Request) {
       surface: url.searchParams.get("surface") ?? undefined,
       reviewStatus: auth.principal.role === "dataset_user" ? "approved" : (url.searchParams.get("review_status") ?? undefined),
       datasetOnly: auth.principal.role === "dataset_user",
+      accessUserId: auth.principal.role === "dataset_user" ? auth.principal.userId : undefined,
       submission: url.searchParams.get("submission") ?? undefined,
       limit: Number(url.searchParams.get("limit") ?? 100),
       cursor: url.searchParams.get("cursor") ?? undefined,

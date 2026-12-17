@@ -5,9 +5,12 @@ import { readUploadLimits } from "@/lib/limits";
 import { readGoogleConfig, connectionCheck } from "@/server/google/config";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
-import { rateLimit } from "@/server/rate-limit";
+import { configuredLimit, enforceRateLimit } from "@/server/rate-limit";
 import { authorizeSubmission } from "@/server/services/submissions";
-import { listUploads, publicUpload, reserveUpload } from "@/server/uploads/sessions";
+import { GoogleDriveStorage } from "@/server/storage/adapters/google-drive";
+import { getPool } from "@/server/db/pool";
+import { getUpload, listUploads, publicUpload, reserveUpload } from "@/server/uploads/sessions";
+import { pushStagedBytes } from "@/server/uploads/staging";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +29,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!originAllowed(request)) return NextResponse.json({ ok: false, message: "The upload was rejected." }, { status: 403 });
   const ip = clientIp(request);
-  if (!rateLimit(`upload-start:${ip}`, 120, 60_000)) {
+  if (!(await enforceRateLimit(`upload-start:${ip}`, configuredLimit("UPLOAD_STARTS_PER_MINUTE", 5000), 60_000))) {
     return NextResponse.json({ ok: false, message: "Too many upload requests. Wait a moment and try again." }, { status: 429 });
   }
   const config = readGoogleConfig();
@@ -58,7 +61,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, message: "This file is larger than the upload limit." }, { status: 413 });
   }
   try {
-    const session = await reserveUpload({
+    let session = await reserveUpload({
       submissionId: body.submissionId,
       clientFileKey,
       name: body.name,
@@ -68,9 +71,31 @@ export async function POST(request: Request) {
       mimeType: body.mime || "application/octet-stream",
       maxSubmissionBytes: limits.maxSubmissionBytes,
     });
+    if (config && session.uploadedBytes >= session.size && session.size > 0 && !session.driveFileId) {
+      const container = await stagedContainer(session.internalSubmissionId, session.category);
+      if (!container) {
+        return NextResponse.json({ ok: false, staged: true, message: "The submission folder is missing.", ...publicUpload(session) }, { status: 502 });
+      }
+      try {
+        await pushStagedBytes({ sessionId: session.id, provider: new GoogleDriveStorage(config, fetch), containerId: container });
+        session = (await getUpload(session.id)) ?? session;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Drive did not finish the upload.";
+        return NextResponse.json({ ok: false, staged: true, message, ...publicUpload(session) }, { status: 502 });
+      }
+    }
     return NextResponse.json({ ok: true, ...publicUpload(session) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "The upload was not started.";
     return NextResponse.json({ ok: false, message }, { status: 409 });
   }
+}
+
+async function stagedContainer(submissionId: number, category: string) {
+  const kind = category === "document" ? "documents" : category === "archive" ? "dataset" : "videos";
+  const result = await getPool().query<{ provider_container_id: string | null }>(
+    "SELECT provider_container_id FROM storage_containers WHERE submission_id = $1 AND kind = $2",
+    [submissionId, kind],
+  );
+  return result.rows[0]?.provider_container_id ?? null;
 }
