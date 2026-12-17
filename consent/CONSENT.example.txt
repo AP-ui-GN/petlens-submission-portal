@@ -1,0 +1,3 @@
+PETLENS CONSENT EXAMPLE — NOT APPROVED
+
+This file shows where approved consent wording will go. It is not legal text and must not be inserted. Put the wording PetLens supplies in consent/approved-consent.txt, which is not committed, and run scripts/insert-consent.ts with a version name that does not start with placeholder or example.

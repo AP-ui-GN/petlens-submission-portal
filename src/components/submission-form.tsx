@@ -64,6 +64,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [consentVersionId, setConsentVersionId] = useState<number | null>(null);
   const [consentBodySha256, setConsentBodySha256] = useState<string | null>(null);
   const [consentBlocked, setConsentBlocked] = useState<string | null>(null);
+  const [permissionsConfigured, setPermissionsConfigured] = useState(false);
   const [dogs, setDogs] = useState<DogDraft[]>([]);
   const [fileDogs, setFileDogs] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
@@ -134,7 +135,14 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       return;
     }
     const consentResponse = await fetch("/api/consent");
-    const consentJson = (await consentResponse.json()) as { ok?: boolean; versionId?: number; body?: string; bodySha256?: string; productionBlocked?: boolean };
+    const consentJson = (await consentResponse.json()) as {
+      ok?: boolean;
+      versionId?: number;
+      body?: string;
+      bodySha256?: string;
+      productionBlocked?: boolean;
+      permissionsConfigured?: boolean;
+    };
     if (!consentResponse.ok || !consentJson.versionId || !consentJson.body || !consentJson.bodySha256) {
       setNotice("Consent text is not available. Nothing was saved.");
       return;
@@ -145,6 +153,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     setConsentBody(consentJson.body);
     setConsentBodySha256(consentJson.bodySha256);
     setConsentBlocked(consentJson.productionBlocked ? "This consent text is a placeholder and is blocked in production." : null);
+    setPermissionsConfigured(consentJson.permissionsConfigured === true);
     setNotice(null);
     setStep(2);
   }
@@ -535,7 +544,9 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
             <div className="border border-line bg-surface px-4 py-4">
               <h2 className="text-sm font-semibold text-navy">Summary</h2>
               <p className="mt-2 text-sm leading-6 text-muted">
-                Usage permission codes have not been supplied yet. Leaving them blank does not grant dataset access.
+                {permissionsConfigured
+                  ? "Permission codes are configured. Leaving one blank does not grant dataset access."
+                  : "Usage permission codes have not been supplied yet. Leaving them blank does not grant dataset access."}
               </p>
               <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                 <SummaryItem label="Name" value={researcher.fullName} />

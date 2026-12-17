@@ -24,9 +24,23 @@ Each file is staged in `upload_chunks`, then sent to `PL-…/Videos`, `Dataset`,
 
 ## Consent and permissions
 
-Put the approved wording in a local file and run `CONSENT_FILE=./consent.txt CONSENT_LABEL=YYYY-MM-DD-approved DATABASE_MIGRATE_URL=... npx tsx scripts/insert-consent.ts`. The label must not start with `placeholder`. The script prints the new id and SHA-256, not the wording. The previous version stays. The form records that version id, the body hash, and the acceptance time. Production create refuses a label that starts with `placeholder`.
+Approved wording goes in `consent/approved-consent.txt`. That path is gitignored. `consent/CONSENT.example.txt` is an example and the insert script rejects it. The file is plain text. The version name must not start with `placeholder` or `example`, and the text must be at least 40 characters and must not be the placeholder or the example header.
 
-Permission codes are rows in `usage_permission_types`. Put one JSON object in a local file and run `PERMISSION_FILE=./permission.json DATABASE_MIGRATE_URL=... npx tsx scripts/insert-permission.ts`. The object needs `code`, `label`, and `disposition` of `granted`, `denied`, or `limited`. Granted sets `allows_dataset_access` true. Denied and limited set it false. A submission status of `not_provided` stores no code and does not grant access. `unknown` means clarification is required. The script does not invent codes.
+```bash
+CONSENT_FILE=./consent/approved-consent.txt CONSENT_LABEL=YYYY-MM-DD-approved DATABASE_MIGRATE_URL=postgres://petlens_migrator:<password>@127.0.0.1:5432/petlens npx tsx scripts/insert-consent.ts
+```
+
+The script prints the new id, label, and SHA-256. It does not print the wording or the database URL. A second run with the same label or the same text changes nothing. Older acceptance rows stay on the version they recorded. Confirm with `SELECT id, version_label, retired_at FROM consent_versions ORDER BY id`.
+
+Permission codes are one JSON object per file. The expected path is `permissions/approved-permission.json`, also gitignored. `permissions/PERMISSION.example.json` is rejected because it sets `"example": true`.
+
+```json
+{ "code": "code-from-petlens", "label": "Label from PetLens", "description": "Meaning supplied by PetLens.", "disposition": "granted" }
+```
+
+`disposition` is `granted`, `denied`, or `limited`. Granted is the only value that allows dataset access. Run `PERMISSION_FILE=./permissions/approved-permission.json DATABASE_MIGRATE_URL=... npx tsx scripts/insert-permission.ts`. An existing code is left unchanged.
+
+When `PETLENS_ENV=production`, creating a submission fails until the current consent version is not a placeholder and at least one active permission code exists. Development and the test database do not use that gate. A video with no code stays `not_provided` and is not treated as granted. The admin submission page shows the accepted consent version separately from whether the permission catalog is configured.
 
 ## Troubleshooting
 

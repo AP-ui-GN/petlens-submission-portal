@@ -50,7 +50,9 @@ export async function submissionDetail(publicId: string) {
   const submission = await getPool().query(
     `SELECT s.public_id, s.intake_status, s.created_at, s.notes, s.field_of_research, s.research_details,
             r.full_name, r.email::text AS email, o.name AS organization,
-            c.accepted_at, cv.version_label
+            c.accepted_at, cv.version_label,
+            (SELECT COUNT(*) FROM usage_permission_types
+              WHERE is_active AND disposition IN ('granted', 'denied', 'limited') AND code !~* '^(placeholder|example)')::int AS configured_permissions
      FROM submissions s
      JOIN researchers r ON r.id = s.researcher_id
      JOIN organizations o ON o.id = s.organization_id

@@ -33,6 +33,10 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# Approved wording and permission codes stay on the machine that inserts them.
+/consent/approved-consent.txt
+/permissions/approved-permission.json
+
 # env files
 .env*
 !.env.example

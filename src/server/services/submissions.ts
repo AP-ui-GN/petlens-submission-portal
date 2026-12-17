@@ -7,7 +7,7 @@ import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { submissionRow, upsertSubmissionRow } from "@/server/google/submit";
 import { ensureSubmissionTree } from "@/server/storage/adapters/google-drive";
-import { consentBlockedInProduction, currentConsentVersion } from "@/server/services/consent";
+import { currentConsentVersion, productionIntakeBlock } from "@/server/services/consent";
 import { applyDogPlan, type DogPlan } from "@/server/services/identity";
 import { hashToken, newSecretToken, tokenMatches } from "@/server/security/token";
 
@@ -37,9 +37,8 @@ export async function createResearchSubmission(input: CreateInput) {
   if (input.consentBodySha256.toLowerCase() !== consent.bodySha256.toLowerCase()) {
     throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
   }
-  if (consentBlockedInProduction(consent)) {
-    throw new SubmissionNotSaved("Consent text has not been approved for production. Nothing was saved.");
-  }
+  const intakeBlock = await productionIntakeBlock();
+  if (intakeBlock) throw new SubmissionNotSaved(intakeBlock);
   try {
     return await withTransaction((client) => insertSubmission(client, input, consent.bodyText));
   } catch (error) {

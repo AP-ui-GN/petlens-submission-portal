@@ -4,17 +4,16 @@ Verdict: **NOT READY**
 
 Date: 16 Dec 2026, America/New_York.
 
-The portal can create a submission, store files in a disposable database, keep identities distinct, and tell the researcher that the data has not been reviewed. It cannot yet be handed to an outside institution. Production create is blocked on placeholder consent. No host is configured. Live Drive and Sheets were not exercised in this pass. The OAuth secret that was pasted into chat still needs rotation by the owner.
+The portal can create a submission in development, store files in a disposable database, and keep a placeholder consent acceptance tied to that submission. It cannot yet be handed to an outside institution. With `PETLENS_ENV=production`, create is refused while the current consent version is the placeholder or while no permission code with a granted, denied, or limited disposition exists. No approved wording file and no official permission file were in the repository. No host is configured. Live Drive and Sheets were not exercised in this pass. The OAuth secret that was pasted into chat still needs rotation by the owner.
 
 ## Evidence
 
-- `npx tsc --noEmit` passed.
-- `npm test`: 89 tests, 42 suites, 0 failed, about 2 minutes 51 seconds, database `petlens_test`.
-- `npm run test:browser`: 1 passed in 2.8 seconds. Tiny synthetic files. `PETLENS_SKIP_DRIVE=1`. The receipt showed "Not stored in Google Drive" and "has not been reviewed".
+- `npm run lint` and `npx tsc --noEmit` passed on 16 Dec 2026, evening, America/New_York.
+- `npm test`: 92 tests, 43 suites, 0 failed, about 3 minutes 3 seconds, database `petlens_test`.
 - `npm run build` passed.
-- `npm audit --omit=dev`: 0 high, 0 critical, 0 moderate, 0 low.
-- GitHub Actions on the previous commit `0772589` passed verify, browser, and Docker on both the push and the pull request. This later commit has not been through that workflow yet.
-- Container backfill dry-run against local `petlens_google_test`: 8 matches, 0 problems, `updated: 0`. Not applied.
+- Production create against the API, with Google credentials blanked for that call, returned 400 while the placeholder consent was current. It did not say the submission was saved. After a disposable test version and two disposable permission codes were inserted into `petlens_test`, the same API returned 503 because Google was not connected. Those test rows were retired or removed. They are not approved wording.
+- GitHub Actions on `6b1a980` passed verify, browser, and Docker. This consent change has not been through that workflow yet.
+- Container backfill remains unapplied. `PL-2026-0001` was not modified.
 
 ## What a passing unit test does not show
 

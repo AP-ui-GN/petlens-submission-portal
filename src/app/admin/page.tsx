@@ -113,6 +113,7 @@ export default async function AdminPage({
             {String(detail.submission.full_name)} · {String(detail.submission.email)} · {String(detail.submission.organization)}
           </p>
           <p className="mt-2">Consent {String(detail.submission.version_label ?? "missing")} at {String(detail.submission.accepted_at ?? "not recorded")}</p>
+          <p className="mt-2">Permission catalog {Number(detail.submission.configured_permissions ?? 0) > 0 ? "configured" : "not configured"}. A blank permission on a video is not a grant.</p>
           <p className="mt-2 whitespace-pre-wrap">{String(detail.submission.notes ?? "")}</p>
           <h3 className="mt-4 font-semibold text-navy">Dogs</h3>
           <ul>

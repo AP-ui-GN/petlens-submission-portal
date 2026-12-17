@@ -4,7 +4,7 @@ Verdict stays **NOT READY** until these are done by PetLens. Do not paste secret
 
 ## Critical blockers
 
-1. Approved consent wording, installed with `scripts/insert-consent.ts`. The label must not start with `placeholder`. Production create refuses the current placeholder.
+1. Approved consent wording. Put it in `consent/approved-consent.txt` and run `scripts/insert-consent.ts`. The example file is not wording and is rejected. Production create refuses the current placeholder. No approved file was present in this pass, and none was inserted outside the disposable test database.
 2. Real permission codes and their granted, denied, or limited meanings, installed with `scripts/insert-permission.ts`. The app will not invent them.
 3. Rotate the OAuth client secret and issue a new refresh token for `petlens.app@gmail.com`. Store both in the host secret store.
 4. Choose whether the Google consent screen stays in Testing (refresh tokens expire in seven days) or is submitted for verification.
