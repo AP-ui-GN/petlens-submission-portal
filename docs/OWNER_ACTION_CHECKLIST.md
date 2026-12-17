@@ -31,7 +31,7 @@ After the new secret is stored locally, run `npx tsx scripts/live-google-check.t
 
 9. The eight-row container backfill. Dry-run only until you say so. Then apply migration `0014` on `petlens_google_test` if it is still missing, and run `scripts/backfill-container-ids.ts` with `BACKFILL_APPLY=1` and `BACKFILL_SUBMISSION=PL-2026-0001`.
 10. A disposable Drive folder and a disposable spreadsheet for the first real test. Do not use `PL-2026-0001` or the production tabs.
-11. After that destination exists, approve a 100-file upload of synthetic files into it. Do not start with 1,000 live files.
+11. After that destination exists, approve a 100-file upload of synthetic files into it. A browser batch of 1,000 tiny files already stayed in the disposable database. Do not treat that as a live Drive test. Do not start with 1,000 live files.
 
 ## Still not a substitute for the items above
 

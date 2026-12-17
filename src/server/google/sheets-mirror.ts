@@ -3,6 +3,7 @@ import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { assertManagedTab, submissionRow, upsertSubmissionRow } from "@/server/google/submit";
 import { googleJson } from "@/server/google/http";
+import { syncObservedWorkbook } from "@/server/google/workbook-tabs";
 import { withSessionLock } from "@/server/db/lock";
 import { getPool } from "@/server/db/pool";
 
@@ -28,6 +29,7 @@ export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof 
     await replaceTab(token, config.sheetId, "DOG ENTRIES", await dogRows(), fetchImpl);
     await replaceTab(token, config.sheetId, "ARCHIVE INVENTORY", await archiveRows(), fetchImpl);
     await syncSubmissionMirror(token, config.sheetId, fetchImpl);
+    await syncObservedWorkbook(config, token, fetchImpl);
     await formatReportingTabs(token, config.sheetId, fetchImpl);
     await getPool().query(
       `UPDATE sheet_sync_state SET status = 'synced', synced_version = desired_version, last_synced_at = now(), last_error = NULL

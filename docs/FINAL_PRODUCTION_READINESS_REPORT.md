@@ -1,5 +1,7 @@
 # Final production readiness report
 
+Later the same evening, Playwright drove the real form. A 100-file batch finished in 2.0 seconds, 500 files in 7.8 seconds, and 1,000 files in 13.9 seconds. Those files were a few dozen bytes each and were stored in the disposable database with `local-` ids. They were not sent to Google Drive and were not multi-gigabyte videos. The first 500-file attempt stopped at 120 files because the upload limit was 120 starts a minute. That limit is now 5,000 starts and 20,000 chunks a minute. GitHub Actions run [49957268709](https://github.com/AP-ui-GN/petlens-submission-portal/actions/runs/49957268709) built both Docker images and passed lint, typecheck,  the test suite, Python tests, and the production build for commit `fbc7688`. That run did not include the browser job added after it. `RESPONSES` is still never written. `OWNER DATA`, `DOG DATA`, and `CONSENT` are updated only when their header matches the row read on 16 Dec 2026, and that writer was not run against the live spreadsheet.
+
 Date: 16 Dec 2026, America/New_York. Branch `cursor/production-readiness-e680`. PR #5 is unmerged. This pass did not deploy, did not write to Drive or Sheets, did not run the container backfill, and did not change `PL-2026-0001`. Eight storage rows in `petlens_google_test` still have a null `container_id`.
 
 ## Verdict
@@ -49,7 +51,7 @@ Next.js form, Postgres migrations `0001` through `0014`, chunk staging, Drive an
 | Admin dashboard | IMPLEMENTED, NOT LIVE-VERIFIED | Search, review, and the new file-move label. Not exercised in a browser |
 | Consent management | BLOCKED BY OWNER | Placeholder text. `scripts/insert-consent.ts` is ready and was not run |
 | Security | IMPLEMENTED, NOT LIVE-VERIFIED | Automated auth, ZIP, and log tests. No live admin login. See `docs/SECURITY_REVIEW.md` |
-| Browser testing | NOT COMPLETE | No browser runner and no 100-file browser run |
-| Docker | NOT COMPLETE | Workflow added. Images were not built in this workspace |
-| CI/CD | IMPLEMENTED, NOT LIVE-VERIFIED | `.github/workflows/ci.yml` is committed. A GitHub run has not been seen |
+| Browser testing | TESTED WITH MOCKS | Playwright stored 100, 500, and 1,000 tiny files in the disposable database. Not Drive |
+| Docker | IMPLEMENTED, NOT LIVE-VERIFIED | GitHub Actions built both images for `fbc7688`. This later commit is not in those images yet |
+| CI/CD | COMPLETE AND VERIFIED | Run 49957268709 passed verify and docker. The browser job is in the workflow after that run |
 | Deployment | BLOCKED BY OWNER | No host selected. Guide is `docs/PRODUCTION_DEPLOYMENT_GUIDE.md` |

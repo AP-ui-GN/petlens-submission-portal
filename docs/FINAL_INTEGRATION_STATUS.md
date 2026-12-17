@@ -9,7 +9,7 @@ Date: 16 Dec 2026, America/New_York. Nothing in this pass called the live Drive 
 | Drive approval move | Moves the same file id into existing `02 - Approved Videos` or `03 - Rejected Videos` | Mocked. A missing folder creates nothing | No |
 | ZIP retry | Keeps archive bytes until extraction succeeds, then can download the stored archive | Mocked | No |
 | Sheets mirror | Rewrites `SUBMISSIONS`, `VIDEO INVENTORY`, `DOCUMENT INVENTORY`, `DOG INVENTORY`, `DOG ENTRIES`, and `ARCHIVE INVENTORY` by id | Mocked. A foreign header stops that tab | No |
-| Protected workbook tabs | `OWNER DATA`, `DOG DATA`, `CONSENT`, `RESPONSES`, and `BATCH SUBMISSIONS` are not written | Asserted by the submit-path test | No new write |
+| Workbook tabs | `OWNER DATA`, `DOG DATA`, and `CONSENT` update only when the header matches the 16 Dec read. Other rows are kept. `RESPONSES` is never written. `BATCH SUBMISSIONS` is created with a portal header because that tab was absent | Mocked. Not run on the live spreadsheet | No |
 | OAuth | Refresh token from the environment. Account must be `petlens.app@gmail.com` before a mirror | Mocked account check | No new live check |
 | Admin Google sign-in | Local RS256 verification | Locally signed tokens | No |
 | `PL-2026-0001` | Eight files still have null `container_id` | Read-only count returned 8 | Not modified |

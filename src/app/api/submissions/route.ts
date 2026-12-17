@@ -157,7 +157,7 @@ async function handleJson(request: Request) {
 
 async function handleUpload(request: Request) {
   const config = readGoogleConfig();
-  if (!config) {
+  if (!config && !driveSkipped()) {
     const blocked = connectionCheck();
     return NextResponse.json(blocked.body, { status: blocked.status });
   }

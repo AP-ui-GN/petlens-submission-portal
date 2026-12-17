@@ -1,5 +1,20 @@
 # Final test results
 
+## 16 Dec 2026, later, America/New_York
+
+| Test | Command or method | Result | Kind |
+| --- | --- | --- | --- |
+| JavaScript tests | `npm test` | 84 passed, 0 failed | Automated |
+| Lint | `npm run lint` | Passed | Automated |
+| Browser form | `npm run test:browser` | Passed in 1.2 seconds. Two `walk.mp4` files, a PDF, and a ZIP. Refresh kept the submission id | Browser, local database, not Drive |
+| Browser 100 files | `BROWSER_FILE_COUNT=100 npm run test:browser:batch` | Passed in 2.0 seconds. 100 `local-` ids | Browser, tiny files, not Drive |
+| Browser 500 files | `BROWSER_FILE_COUNT=500 npm run test:browser:batch` | First attempt stored 120 and failed 380 because the start limit was 120 a minute. After the limit was raised, passed in 7.8 seconds | Browser, tiny files, not Drive |
+| Browser 1,000 files | `BROWSER_FILE_COUNT=1000 npm run test:browser:batch` | Passed in 13.9 seconds. 1,000 `local-` ids | Browser, tiny files, not Drive |
+| Workbook header read | `npx tsx scripts/read-sheet-headers.ts` | Read-only. Headers recorded for `OWNER DATA`, `DOG DATA`, `CONSENT`, and `RESPONSES`. `BATCH SUBMISSIONS` was absent | Live read, no write |
+| Docker images | GitHub Actions run 49957268709 | Web and worker images built for `fbc7688` | CI. Not rebuilt for the later commit |
+| CI verify | Same run | Lint, typecheck, tests, Python, and production build passed | CI |
+| Live `PL-2026-0001` | Null `container_id` count | Still 8 | Read-only |
+
 ## 16 Dec 2026, America/New_York
 
 Branch `cursor/production-readiness-e680`. After the archive-retry and approval-move changes:

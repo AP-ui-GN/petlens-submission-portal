@@ -36,6 +36,42 @@ jobs:
       - run: python3 clients/python/test_petlens_dl.py
       - run: npm run build
 
+  browser:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Create the test database role
+        run: |
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c "CREATE USER petlens_app WITH PASSWORD 'petlens_app'"
+          PGPASSWORD=postgres psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE petlens_test"
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run db:migrate
+        env:
+          DATABASE_MIGRATE_URL: postgres://postgres:postgres@127.0.0.1:5432/petlens_test
+          DATABASE_URL: postgres://petlens_app:petlens_app@127.0.0.1:5432/petlens_test
+      - run: npm run test:browser
+        env:
+          DATABASE_MIGRATE_URL: postgres://postgres:postgres@127.0.0.1:5432/petlens_test
+          DATABASE_URL: postgres://petlens_app:petlens_app@127.0.0.1:5432/petlens_test
+
   docker:
     runs-on: ubuntu-latest
     steps:

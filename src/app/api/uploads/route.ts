@@ -29,7 +29,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   if (!originAllowed(request)) return NextResponse.json({ ok: false, message: "The upload was rejected." }, { status: 403 });
   const ip = clientIp(request);
-  if (!(await enforceRateLimit(`upload-start:${ip}`, 120, 60_000))) {
+  if (!(await enforceRateLimit(`upload-start:${ip}`, 5000, 60_000))) {
     return NextResponse.json({ ok: false, message: "Too many upload requests. Wait a moment and try again." }, { status: 429 });
   }
   const config = readGoogleConfig();
