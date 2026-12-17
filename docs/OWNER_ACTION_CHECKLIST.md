@@ -1,38 +1,23 @@
-# Owner action checklist
+# Launch checklist
 
-Date: 16 Dec 2026, America/New_York. Do these yourself. Do not paste secrets into chat, the repository, or a report.
+Date: 16 Dec 2026, America/New_York. PR #5 can be merged into `cursor/pr2-audit-fixes-e680` without opening production intake. It is not a launch. Do not paste secrets or the consent wording into chat.
 
-The engineering that does not need you is already on `cursor/production-readiness-e680`. PR #5 is still unmerged.
+Production create stays closed until `PETLENS_ENV=production` and both an approved consent version and at least one official permission code are in the database. A deploy that leaves `PETLENS_ENV` unset still behaves as development and will accept the placeholder. Set that variable before any public process starts.
 
-## One sitting in Google Cloud
+| Step | Who | Required input | Evidence it is done |
+| --- | --- | --- | --- |
+| 1. Approved consent wording | PetLens | The legal text, in `consent/approved-consent.txt` | The file is present only on the machine that will insert it. `consent/CONSENT.example.txt` is not that text. |
+| 2. Official permission codes | PetLens | One JSON object per code: `code`, `label`, `description`, and `disposition` of `granted`, `denied`, or `limited` | `permissions/PERMISSION.example.json` is rejected. No code is invented by the app. |
+| 3. Install consent | PetLens, with `DATABASE_MIGRATE_URL` | `CONSENT_FILE` and a `CONSENT_LABEL` that does not start with `placeholder` or `example` | `npx tsx scripts/insert-consent.ts` prints an id, label, and SHA-256. `SELECT version_label, retired_at FROM consent_versions` shows the new row and leaves older rows in place. |
+| 4. Install permissions | PetLens, with `DATABASE_MIGRATE_URL` | `PERMISSION_FILE` for each official code | The script prints the code and disposition. A second run says the code already exists and changes nothing. |
+| 5. Rotate the OAuth client secret | PetLens | A new client secret in the host secret store | The old secret that was pasted into chat no longer works. The new value is not in git or chat. |
+| 6. New refresh token | PetLens | A refresh token for `petlens.app@gmail.com` with Drive and Sheets scope | `npx tsx scripts/live-google-check.ts` prints that account and no secret. Decide whether the Google consent screen stays in Testing. Testing tokens expire after seven days. |
+| 7. Host and production env | PetLens | Web process, worker process, Postgres 16, `PETLENS_ENV=production`, `DATABASE_URL`, `DATABASE_MIGRATE_URL`, `PETLENS_DATA_KEY` | Migrations applied with the migrate role before traffic. `GET /api/health/ready` reports missing names, not values. |
+| 8. Disposable Drive test | PetLens authorizes the folder | A folder that is not `Petlens Dataset` and not `PL-2026-0001` | One synthetic submission stores a file id in Postgres. No second `Petlens Dataset` root appears. |
+| 9. Disposable Sheets test | PetLens authorizes the spreadsheet | A spreadsheet that is not the live workbook | One row is written and a second sync does not duplicate it. `RESPONSES` is not a tab in that test, or it is left unread. |
+| 10. Large-file and batch test | PetLens, on the disposable target | Files larger than the tiny browser fixtures, then a batch you approve | Record file size, count, duration, and failures. The earlier 1,000-file browser run used tiny local files and is not this test. |
+| 11. Backup and restore | PetLens, on the host | A `pg_dump` from `DATABASE_MIGRATE_URL` restored into a new database name | The restore script refuses to overwrite the source. A restored submission id and its Drive file id still match. |
+| 12. Production-gate check | PetLens, against the production database before launch | `PETLENS_ENV=production` | Create with the placeholder returns 400 and does not say the submission was saved. Create succeeds only after steps 3 and 4. A video with no permission code does not download as granted. |
+| 13. Launch authorization | PetLens | An explicit decision to take institutional submissions | Written confirmation after steps 1–12. Merging PR #5 is not that decision. |
 
-1. Rotate the OAuth client secret for the PetLens client.
-2. Create a new refresh token for `petlens.app@gmail.com` and put it only in the host secret store or your local untracked `.env.local`.
-3. Decide whether the consent screen stays in Testing or goes through Google verification. Testing tokens expire after seven days.
-4. If admin sign-in uses a different client than Drive, set `GOOGLE_ADMIN_AUDIENCE` to that client id. The value is an audience, not a secret. Then sign in once on `/admin` with a real Google ID token.
-
-After the new secret is stored locally, run `npx tsx scripts/live-google-check.ts`. It should print the account email and no secret.
-
-## Wording and permissions
-
-5. Put the approved consent text in a file and run `scripts/insert-consent.ts` with `DATABASE_MIGRATE_URL`. The script refuses a label that starts with `placeholder`. It does not delete older versions.
-6. Give each real usage permission code and whether it is granted, denied, or limited. Run `scripts/insert-permission.ts` once per code. The script will not invent a code.
-
-## Where it runs
-
-7. Choose the host. It needs a Next.js web process, the worker process, and Postgres 16 that can hold `upload_chunks` for in-progress archives. Build both images where Docker exists, or wait for the `docker` job in `.github/workflows/ci.yml` and use those images only after that job is green:
-   ```bash
-   docker build --target web -t petlens-web .
-   docker build --target worker -t petlens-worker .
-   ```
-8. Apply migrations with the worker image before traffic. See `docs/PRODUCTION_DEPLOYMENT_GUIDE.md`.
-
-## Data you must approve before anyone runs it
-
-9. The eight-row container backfill. Dry-run only until you say so. Then apply migration `0014` on `petlens_google_test` if it is still missing, and run `scripts/backfill-container-ids.ts` with `BACKFILL_APPLY=1` and `BACKFILL_SUBMISSION=PL-2026-0001`.
-10. A disposable Drive folder and a disposable spreadsheet for the first real test. Do not use `PL-2026-0001` or the production tabs.
-11. After that destination exists, approve a 100-file upload of synthetic files into it. A browser batch of 1,000 tiny files already stayed in the disposable database. Do not treat that as a live Drive test. Do not start with 1,000 live files.
-
-## Still not a substitute for the items above
-
-Mocked tests, the 1,000-row database reservation, and this checklist do not make the portal ready for a university.
+Merge order, if you merge: PR #5 into `cursor/pr2-audit-fixes-e680`, then PR #3 into `cursor/phase-1-foundation-e680`, then PR #2 into `main`. PR #5 does not land on `main` by itself. Do not deploy from that merge.

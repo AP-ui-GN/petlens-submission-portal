@@ -1,6 +1,6 @@
 # Production readiness
 
-Verdict: **NOT READY**
+Verdict: **NOT READY** for institutional use. The code on this branch is safe to merge into `cursor/pr2-audit-fixes-e680`. That merge does not deploy the portal and does not turn production intake on. See `docs/OWNER_ACTION_CHECKLIST.md`.
 
 Date: 16 Dec 2026, America/New_York.
 
