@@ -2,6 +2,10 @@
 
 Reviewed on the production-readiness branch against the code and the automated tests. This is not a penetration test.
 
+## 16 Dec 2026
+
+Approval now enqueues `drive.organize`. The worker moves the existing Drive file into `02 - Approved Videos` or `03 - Rejected Videos` only when that folder already exists. It does not create `Petlens Dataset` or those folders. The review decision and the file-move status are separate, so a failed move is not shown as organized. Archive bytes stay in `upload_chunks` until every extracted entry is stored. `OWNER DATA`, `DOG DATA`, `CONSENT`, `RESPONSES`, and `BATCH SUBMISSIONS` are still never written. `npm audit` on 15 Dec reported one low esbuild development-server advisory and no high or critical advisory. That audit was not repeated on 16 Dec. A live admin login was still not run.
+
 ## Confirmed controls
 
 - State-changing routes require an allowed `Origin`. `X-Forwarded-Host` is ignored unless `PETLENS_TRUST_PROXY=1`, so a caller cannot make a foreign origin match a forged forwarded host. Admin form posts send the CSRF token in the body as well as the cookie. Redirects use that same host.

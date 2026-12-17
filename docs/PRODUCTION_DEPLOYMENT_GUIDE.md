@@ -2,7 +2,7 @@
 
 Nothing in this repository has been deployed. Pick the host yourself. The application expects two containers and one Postgres database that is not inside either image.
 
-Docker is not installed in the workspace that prepared this guide. Neither image has been built here. Do not treat a document as a successful build.
+Docker is not installed in the workspace that prepared this guide. Neither image has been built here. Do not treat a document as a successful build. `.github/workflows/ci.yml` builds both targets on GitHub-hosted runners. That workflow had not been observed to pass at the time it was added.
 
 ## Images
 

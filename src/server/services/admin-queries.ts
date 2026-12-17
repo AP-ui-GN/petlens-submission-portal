@@ -63,7 +63,7 @@ export async function submissionDetail(publicId: string) {
       [submissionId],
     ),
     getPool().query(
-      `SELECT v.public_id, v.review_status, so.original_filename, so.sha256, so.provider_object_id, so.status AS storage_status
+      `SELECT v.public_id, v.review_status, v.organization_status, so.original_filename, so.sha256, so.provider_object_id, so.status AS storage_status
        FROM videos v LEFT JOIN storage_objects so ON so.id = v.storage_object_id
        WHERE v.submission_id = $1 AND v.deleted_at IS NULL ORDER BY v.id`,
       [submissionId],

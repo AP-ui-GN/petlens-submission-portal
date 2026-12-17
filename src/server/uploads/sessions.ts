@@ -267,11 +267,11 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
       );
       return;
     }
-    const updated = await client.query<{ submission_id: string; planned_size: string; storage_object_id: string | null }>(
+    const updated = await client.query<{ submission_id: string; planned_size: string; storage_object_id: string | null; kind: string }>(
       `UPDATE upload_sessions
        SET uploaded_bytes = $2, provider_object_id = $3, status = 'completed', last_error = NULL, updated_at = now()
        WHERE id = $1 AND status <> 'completed'
-       RETURNING submission_id, planned_size, storage_object_id`,
+       RETURNING submission_id, planned_size, storage_object_id, kind`,
       [id, uploadedBytes, fileId],
     );
     const row = updated.rows[0];
@@ -300,8 +300,45 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
         [row.storage_object_id, fileId, uploadedBytes, sha256 ?? null],
       );
     }
-    await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+    if (row.kind !== "archive") {
+      await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+    }
   });
+}
+
+export async function releaseArchiveBytes(submissionPublicId: string, clientFileKey: string) {
+  const session = await getPool().query<{ id: string }>(
+    `SELECT u.id
+     FROM upload_sessions u
+     JOIN submissions s ON s.id = u.submission_id
+     WHERE s.public_id = $1 AND u.client_file_key = $2 AND u.kind = 'archive'`,
+    [submissionPublicId, clientFileKey],
+  );
+  const id = session.rows[0]?.id;
+  if (!id) return;
+  await getPool().query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+  await getPool().query(
+    `UPDATE archives
+     SET status = 'extracted', updated_at = now()
+     FROM upload_sessions sessions
+     WHERE sessions.id = $1 AND archives.storage_object_id = sessions.storage_object_id`,
+    [id],
+  );
+}
+
+export async function markArchiveExtractionFailed(submissionPublicId: string, clientFileKey: string) {
+  await getPool().query(
+    `UPDATE archives
+     SET status = 'failed', updated_at = now()
+     FROM upload_sessions sessions
+     JOIN submissions s ON s.id = sessions.submission_id
+     WHERE s.public_id = $1
+       AND sessions.client_file_key = $2
+       AND sessions.kind = 'archive'
+       AND archives.storage_object_id = sessions.storage_object_id
+       AND archives.status <> 'extracted'`,
+    [submissionPublicId, clientFileKey],
+  );
 }
 
 export async function markUploadFailed(id: string, error: string) {

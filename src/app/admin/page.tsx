@@ -131,7 +131,7 @@ export default async function AdminPage({
           <ul>
             {detail.videos.map((video) => (
               <li key={String(video.public_id)} className="mt-2">
-                {String(video.public_id)} · {String(video.original_filename ?? "")} · {String(video.review_status)} · {String(video.storage_status ?? "missing")}
+                {String(video.public_id)} · {String(video.original_filename ?? "")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")} · {String(video.storage_status ?? "missing")}
                 {roleAllows(admin.role, "review") ? (
                   <form className="mt-1 flex flex-wrap gap-2" method="post" action="/api/admin/reviews">
                     <input type="hidden" name="csrf" value={csrf} />

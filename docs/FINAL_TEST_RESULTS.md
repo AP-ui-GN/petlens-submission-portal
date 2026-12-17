@@ -1,6 +1,25 @@
 # Final test results
 
-Date: 15 Dec 2026, America/New_York. Branch `cursor/production-readiness-e680`. Two complete passes were run after the last code change. Both passed. These results are from the second pass unless a row says otherwise.
+## 16 Dec 2026, America/New_York
+
+Branch `cursor/production-readiness-e680`. After the archive-retry and approval-move changes:
+
+| Test | Command or method | Result | Kind |
+| --- | --- | --- | --- |
+| Typecheck | `npx tsc --noEmit` | Passed | Automated |
+| Lint | `npm run lint` | Passed | Automated |
+| JavaScript tests | `npm test` | 81 passed, 0 failed, about 160 seconds | Automated, disposable `petlens_test` |
+| Python client | `python3 clients/python/test_petlens_dl.py` | 7 passed | Automated, local HTTP server |
+| Archive retry | `tests/uploads/archive-retry.test.ts` | Passed. A failed entry keeps the ZIP bytes. The retry does not upload the archive again. After success, a later retry reads the stored archive back | Simulated Drive |
+| Approval move | `tests/review/organize.test.ts` | Passed. An approved video is moved once into the existing `02 - Approved Videos` folder. A missing folder creates nothing and the file status stays failed | Simulated Drive |
+| Live Drive, live Sheets, browser batches, Docker | Not run | Not run | See `docs/INSTITUTIONAL_UPLOAD_TEST_REPORT.md` |
+| `PL-2026-0001` container ids | `SELECT COUNT(*) FROM storage_objects WHERE container_id IS NULL` on `petlens_google_test` | 8. No update | Read-only |
+
+The 15 Dec results below are the previous pass. They are not a second run of this commit.
+
+## 15 Dec 2026, America/New_York
+
+Branch `cursor/production-readiness-e680`. Two complete passes were run after the last code change of that pass. Both passed. These results are from the second pass unless a row says otherwise.
 
 `PL-2026-0001` was not modified. No live Drive or Sheets write was made.
 

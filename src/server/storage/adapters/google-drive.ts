@@ -1,4 +1,7 @@
+import { createWriteStream } from "node:fs";
 import { open, stat } from "node:fs/promises";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { randomBytes } from "node:crypto";
 import type { GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
@@ -12,6 +15,8 @@ type DriveFile = { id: string; name: string; mimeType?: string; size?: string; m
 
 export const DATASET_FOLDER_NAME = "Petlens Dataset";
 export const INCOMING_VIDEOS_FOLDER_NAME = "01 - Incoming Videos";
+export const APPROVED_VIDEOS_FOLDER_NAME = "02 - Approved Videos";
+export const REJECTED_VIDEOS_FOLDER_NAME = "03 - Rejected Videos";
 
 const DRIVE_CAPABILITIES = {
   resumableUploads: true,
@@ -149,6 +154,31 @@ export class GoogleDriveStorage implements StorageProvider {
     const token = await this.token();
     await deleteDriveFile(token, ref.id, this.fetchImpl);
   }
+}
+
+export async function downloadDriveFile(token: string, fileId: string, destPath: string, fetchImpl: typeof fetch) {
+  const response = await fetchImpl(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`, {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  if (!response.ok || !response.body) throw new SubmissionNotSaved("Drive did not return the stored archive.");
+  await pipeline(Readable.fromWeb(response.body as import("stream/web").ReadableStream<Uint8Array>), createWriteStream(destPath));
+}
+
+export async function findDatasetChildFolder(token: string, name: string, fetchImpl: typeof fetch) {
+  const datasets = await queryDrive(
+    token,
+    `name='${escapeDriveQuery(DATASET_FOLDER_NAME)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+    fetchImpl,
+  );
+  const dataset = datasets[0];
+  if (!dataset) throw new SubmissionNotSaved("The Drive folder Petlens Dataset could not be found. Nothing was moved.");
+  const children = await queryDrive(
+    token,
+    `name='${escapeDriveQuery(name)}' and '${dataset.id}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`,
+    fetchImpl,
+  );
+  if (!children[0]) throw new SubmissionNotSaved(`The Drive folder ${name} could not be found. Nothing was moved.`);
+  return children[0].id;
 }
 
 export async function findIncomingVideosFolder(token: string, fetchImpl: typeof fetch) {

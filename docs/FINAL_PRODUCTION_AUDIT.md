@@ -1,5 +1,7 @@
 # Final production audit
 
+The 16 Dec 2026 pass is in `docs/FINAL_PRODUCTION_READINESS_REPORT.md`. This file is the 15 Dec audit. PR #5 is still unmerged. `PL-2026-0001` was not changed.
+
 Date: 15 Dec 2026, America/New_York. Branch `cursor/production-readiness-e680`. PR #5 is open and unmerged. This pass inspected the code, fixed the defects listed below, and ran the full automated suite twice. It did not deploy, did not write to Drive or Sheets, and did not change `PL-2026-0001`.
 
 Earlier reviews remain in `docs/PR2_INDEPENDENT_AUDIT.md`, `docs/FINAL_INTEGRATION_REVIEW.md`, and `docs/SECURITY_REVIEW.md`. The test table is `docs/FINAL_TEST_RESULTS.md`. The blocker list is `docs/REMAINING_PRODUCTION_BLOCKERS.md`.

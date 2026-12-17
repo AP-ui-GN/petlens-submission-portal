@@ -11,10 +11,10 @@ import type { FileOutcome } from "@/lib/upload-session";
 import type { GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
-import { findSubmissionFolder, sessionDriveUploader } from "@/server/storage/adapters/google-drive";
+import { downloadDriveFile, findSubmissionFolder, sessionDriveUploader } from "@/server/storage/adapters/google-drive";
 import { authorizeSubmission, prepareDriveTree } from "@/server/services/submissions";
 import { receiveStagedFile } from "@/server/uploads/incoming";
-import { getUpload, reserveUpload } from "@/server/uploads/sessions";
+import { getUpload, markArchiveExtractionFailed, releaseArchiveBytes, reserveUpload } from "@/server/uploads/sessions";
 import { materializeStaged, pushStagedBytes, stageLocalFile } from "@/server/uploads/staging";
 import { extractArchive, fileStartsWithZipMagic } from "@/server/uploads/extract-zip";
 import { entryClientKeys } from "@/server/uploads/zip-identity";
@@ -66,7 +66,10 @@ export async function uploadOneFile(input: {
   const directory = await mkdtemp(path.join(tmpdir(), "petlens-cache-"));
   try {
     const cached = path.join(directory, "staged.bin");
-    await materializeStaged(received.sessionId, cached);
+    const stagedBytes = await materializeStaged(received.sessionId, cached);
+    if (stagedBytes === 0 && finished?.driveFileId && fileExtension(received.filename) === ".zip") {
+      await downloadDriveFile(token, finished.driveFileId, cached, fetchImpl);
+    }
     const name = received.filename;
     const size = Number(received.fields.size);
     if ((await fileStartsWithZipMagic(cached)) || fileExtension(name) === ".zip") {
@@ -246,6 +249,13 @@ async function storeArchive(
     } catch (error) {
       outcomes.push({ name: entry.name, ok: false, message: fileError(error, entry.name) });
     }
+  }
+  if (context.clientFileKey && isUuid(context.clientFileKey)) {
+    const archiveStored = outcomes.some((item) => item.name === archiveName && item.ok);
+    const entries = outcomes.filter((item) => item.name !== archiveName);
+    const complete = archiveStored && entries.length > 0 && entries.every((item) => item.ok);
+    if (complete) await releaseArchiveBytes(context.submissionId, context.clientFileKey);
+    else if (archiveStored) await markArchiveExtractionFailed(context.submissionId, context.clientFileKey);
   }
   return outcomes;
 }

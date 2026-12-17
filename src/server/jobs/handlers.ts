@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { readGoogleConfig } from "@/server/google/config";
+import { organizeReviewedVideo } from "@/server/services/organize";
 import { syncInventoryTabs } from "@/server/google/sheets-mirror";
 import { getPool } from "@/server/db/pool";
 import { purgeExpiredSessions } from "@/server/uploads/sessions";
@@ -15,6 +16,7 @@ export async function runClaimedJob(job: Claimed) {
   try {
     if (job.kind === "upload.expire") await purgeExpiredSessions();
     else if (job.kind === "sheets.sync") await runSheets();
+    else if (job.kind === "drive.organize") await organizeReviewedVideo(Number(job.payload.videoId));
     else if (job.kind === "video.probe") await probeVideo(Number(job.payload.videoId));
     else if (job.kind === "archive.extract") await markArchiveKept(Number(job.payload.archiveId));
     else if (job.kind === "storage.reconcile" || job.kind === "storage.verify") await reconcile(Number(job.payload.storageObjectId));
