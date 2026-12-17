@@ -1,0 +1,194 @@
+import type { PoolClient } from "pg";
+import { getPool } from "@/server/db/pool";
+import { withTransaction } from "@/server/db/tx";
+import { isUuid } from "@/lib/ids";
+
+export type FieldStatus = "provided" | "unknown" | "not_provided" | "not_applicable";
+
+export type DogPlan = {
+  clientRef: string;
+  label?: string;
+  breedReported?: string | null;
+  breedReportedStatus?: FieldStatus;
+  ageMonths?: number | null;
+  ageMonthsStatus?: FieldStatus;
+  weightKg?: number | null;
+  weightKgStatus?: FieldStatus;
+  claimedDogPublicId?: string | null;
+  notes?: string | null;
+  files?: string[];
+};
+
+export async function applyDogPlan(submissionInternalId: number, dogs: DogPlan[]) {
+  return withTransaction(async (client) => {
+    for (const dog of dogs) {
+      if (!isUuid(dog.clientRef)) continue;
+      const entryId = await upsertDogEntry(client, submissionInternalId, dog);
+      if (dog.claimedDogPublicId) await recordClaim(client, entryId, dog.claimedDogPublicId);
+      for (const clientFileKey of dog.files ?? []) {
+        await client.query(
+          `UPDATE videos SET dog_entry_id = $1, updated_at = now()
+           WHERE submission_id = $2 AND client_file_key = $3`,
+          [entryId, submissionInternalId, clientFileKey],
+        );
+      }
+    }
+  });
+}
+
+async function upsertDogEntry(client: PoolClient, submissionId: number, dog: DogPlan) {
+  const existing = await client.query<{ id: string }>(
+    "SELECT id FROM dog_entries WHERE submission_id = $1 AND client_ref = $2",
+    [submissionId, dog.clientRef],
+  );
+  if (existing.rows[0]) return Number(existing.rows[0].id);
+  const created = await client.query<{ id: string }>(
+    `INSERT INTO dogs (confirmed_breed) VALUES (NULL) RETURNING id`,
+  );
+  const dogId = created.rows[0]?.id;
+  const breedStatus = dog.breedReportedStatus ?? (dog.breedReported ? "provided" : "not_provided");
+  const ageStatus = dog.ageMonthsStatus ?? (dog.ageMonths != null ? "provided" : "not_provided");
+  const weightStatus = dog.weightKgStatus ?? (dog.weightKg != null ? "provided" : "not_provided");
+  const entry = await client.query<{ id: string }>(
+    `INSERT INTO dog_entries (
+       submission_id, dog_id, client_ref, researcher_label,
+       breed_reported, breed_reported_status, age_months, age_months_status, weight_kg, weight_kg_status,
+       claimed_dog_public_id, notes
+     ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+     RETURNING id`,
+    [
+      submissionId,
+      dogId,
+      dog.clientRef,
+      dog.label ?? null,
+      breedStatus === "provided" ? dog.breedReported : null,
+      breedStatus,
+      ageStatus === "provided" ? dog.ageMonths : null,
+      ageStatus,
+      weightStatus === "provided" ? dog.weightKg : null,
+      weightStatus,
+      dog.claimedDogPublicId ?? null,
+      dog.notes ?? null,
+    ],
+  );
+  return Number(entry.rows[0]?.id);
+}
+
+async function recordClaim(client: PoolClient, entryId: number, claimedPublicId: string) {
+  const dog = await client.query<{ id: string }>("SELECT id FROM dogs WHERE public_id = $1", [claimedPublicId]);
+  const candidateId = dog.rows[0]?.id;
+  if (!candidateId) return;
+  await client.query(
+    `INSERT INTO dog_match_candidates (dog_entry_id, candidate_dog_id, signal, status)
+     VALUES ($1, $2, 'claimed_id', 'pending')
+     ON CONFLICT (dog_entry_id, candidate_dog_id) DO NOTHING`,
+    [entryId, candidateId],
+  );
+}
+
+export async function confirmDogLink(entryId: number, candidateDogId: number, actorId: number) {
+  return withTransaction(async (client) => {
+    const entry = await client.query<{ dog_id: string }>("SELECT dog_id FROM dog_entries WHERE id = $1 FOR UPDATE", [entryId]);
+    const provisional = entry.rows[0]?.dog_id;
+    if (!provisional) throw new Error("The dog entry does not exist.");
+    await client.query(
+      `UPDATE dogs SET status = 'merged', merged_into_dog_id = $2, updated_at = now() WHERE id = $1 AND id <> $2`,
+      [provisional, candidateDogId],
+    );
+    await client.query("UPDATE dog_entries SET dog_id = $2, updated_at = now() WHERE id = $1", [entryId, candidateDogId]);
+    await client.query(
+      `UPDATE dog_match_candidates SET status = 'confirmed', decided_by = $3, decided_at = now()
+       WHERE dog_entry_id = $1 AND candidate_dog_id = $2`,
+      [entryId, candidateDogId, actorId],
+    );
+    await client.query(
+      `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, before, after)
+       VALUES ('admin', $1, 'dog.link', 'dog_entry', $2, $3::jsonb, $4::jsonb)`,
+      [String(actorId), String(entryId), JSON.stringify({ dogId: provisional }), JSON.stringify({ dogId: candidateDogId })],
+    );
+    return { provisionalDogId: Number(provisional), dogId: candidateDogId };
+  });
+}
+
+export async function undoDogLink(entryId: number, actorId: number) {
+  return withTransaction(async (client) => {
+    const audit = await client.query<{ before: { dogId?: number } | null }>(
+      `SELECT before FROM audit_events
+       WHERE action = 'dog.link' AND entity_type = 'dog_entry' AND entity_id = $1
+       ORDER BY id DESC LIMIT 1`,
+      [String(entryId)],
+    );
+    const previous = audit.rows[0]?.before?.dogId;
+    if (!previous) throw new Error("There is no link to undo.");
+    await client.query("UPDATE dog_entries SET dog_id = $2, updated_at = now() WHERE id = $1", [entryId, previous]);
+    await client.query("UPDATE dogs SET status = 'active', merged_into_dog_id = NULL, updated_at = now() WHERE id = $1", [previous]);
+    await client.query(
+      `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, after)
+       VALUES ('admin', $1, 'dog.unlink', 'dog_entry', $2, $3::jsonb)`,
+      [String(actorId), String(entryId), JSON.stringify({ dogId: previous })],
+    );
+  });
+}
+
+export async function effectivePermission(videoId: number) {
+  const result = await getPool().query<{ code: string | null; allows: boolean | null }>(
+    `SELECT COALESCE(v.usage_permission_code, s.default_usage_permission_code) AS code,
+            p.allows_dataset_access AS allows
+     FROM videos v
+     JOIN submissions s ON s.id = v.submission_id
+     LEFT JOIN usage_permission_types p ON p.code = COALESCE(v.usage_permission_code, s.default_usage_permission_code)
+     WHERE v.id = $1`,
+    [videoId],
+  );
+  const row = result.rows[0];
+  return { code: row?.code ?? null, allowsDatasetAccess: row?.allows === true };
+}
+
+export async function updateVideoMetadata(
+  submissionId: number,
+  clientFileKey: string,
+  fields: {
+    recordedOn?: string | null;
+    recordedOnStatus?: FieldStatus;
+    surfaceCode?: string | null;
+    surfaceStatus?: FieldStatus;
+    gaitTypeCode?: string | null;
+    gaitTypeStatus?: FieldStatus;
+    cameraAngleCode?: string | null;
+    cameraAngleStatus?: FieldStatus;
+    isSlowMotion?: boolean | null;
+    isSlowMotionStatus?: FieldStatus;
+    notes?: string | null;
+  },
+) {
+  const recordedStatus = fields.recordedOnStatus ?? "not_provided";
+  const surfaceStatus = fields.surfaceStatus ?? "not_provided";
+  const gaitStatus = fields.gaitTypeStatus ?? "not_provided";
+  const angleStatus = fields.cameraAngleStatus ?? "not_provided";
+  const slowStatus = fields.isSlowMotionStatus ?? "not_provided";
+  await getPool().query(
+    `UPDATE videos SET
+       recorded_on = $3, recorded_on_status = $4,
+       surface_code = $5, surface_status = $6,
+       gait_type_code = $7, gait_type_status = $8,
+       camera_angle_code = $9, camera_angle_status = $10,
+       is_slow_motion = $11, is_slow_motion_status = $12,
+       notes = COALESCE($13, notes), updated_at = now()
+     WHERE submission_id = $1 AND client_file_key = $2`,
+    [
+      submissionId,
+      clientFileKey,
+      recordedStatus === "provided" ? fields.recordedOn : null,
+      recordedStatus,
+      surfaceStatus === "provided" ? fields.surfaceCode : null,
+      surfaceStatus,
+      gaitStatus === "provided" ? fields.gaitTypeCode : null,
+      gaitStatus,
+      angleStatus === "provided" ? fields.cameraAngleCode : null,
+      angleStatus,
+      slowStatus === "provided" ? fields.isSlowMotion : null,
+      slowStatus,
+      fields.notes ?? null,
+    ],
+  );
+}

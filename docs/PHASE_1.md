@@ -1,5 +1,9 @@
 # Submission form
 
+The current behavior is described in `docs/IMPLEMENTATION_STATUS.md`. Submission IDs are `PL-YYYY-NNNN`. A separate upload token authorizes uploads. Consent text comes from the server and is stored with the submission. Additional notes stay required.
+
+# Submission form (previous portal notes)
+
 Two steps: Researcher Information, then Upload Dataset.
 
 The upload step is one file area, split into videos and documents. Each row shows Waiting, Uploading, Uploaded, or Failed. The counts use those statuses. There is no percent complete. Retry uploads that failed file again and leaves it in the queue. Files already marked Uploaded are not sent again.

@@ -2,9 +2,13 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, FileText, FileVideo, Upload } from "lucide-react";
+import { ConsentStep } from "@/components/consent-step";
+import { DogPanel, type DogDraft } from "@/components/dog-panel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { assignFileKey, fileFingerprint, readFileKeyMap } from "@/lib/file-keys";
+import { isSubmissionPublicId } from "@/lib/ids";
 import { formatFileSize } from "@/lib/files";
 import { notesSchema } from "@/lib/notes";
 import { hasZipMagic, archiveEntryProblem } from "@/lib/archive-path";
@@ -23,6 +27,7 @@ type LocalFile = QueueItem & {
   size: number;
   uploadedBytes: number;
   kind: "video" | "document";
+  clientFileKey: string;
 };
 
 type RejectedFile = {
@@ -39,7 +44,7 @@ const emptyResearcher: Researcher = {
   researchDetails: "",
 };
 
-export function SubmissionForm() {
+export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: number }) {
   const [step, setStep] = useState<1 | 2>(1);
   const [researcher, setResearcher] = useState<Researcher>(emptyResearcher);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -53,15 +58,26 @@ export function SubmissionForm() {
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
-  const [syncPending, setSyncPending] = useState(false);
+  const [receipt, setReceipt] = useState<Extract<SubmitResponse, { saved: true }> | null>(null);
   const [consent, setConsent] = useState(false);
+  const [consentBody, setConsentBody] = useState<string | null>(null);
+  const [consentVersionId, setConsentVersionId] = useState<number | null>(null);
+  const [consentBodySha256, setConsentBodySha256] = useState<string | null>(null);
+  const [consentBlocked, setConsentBlocked] = useState<string | null>(null);
+  const [permissionsConfigured, setPermissionsConfigured] = useState(false);
+  const [dogs, setDogs] = useState<DogDraft[]>([]);
+  const [fileDogs, setFileDogs] = useState<Record<string, string>>({});
   const [pending, setPending] = useState(false);
   const submissionRef = useRef<string | null>(null);
+  const tokenRef = useRef<string | null>(null);
+  const idempotencyRef = useRef<string | null>(null);
   const filesRef = useRef<LocalFile[]>([]);
 
   useEffect(() => {
     const saved = sessionStorage.getItem("petlens-submission-id");
-    if (saved && /^SUB-[A-F0-9]{12}$/.test(saved)) submissionRef.current = saved;
+    if (saved && isSubmissionPublicId(saved)) submissionRef.current = saved;
+    tokenRef.current = sessionStorage.getItem("petlens-upload-token");
+    idempotencyRef.current = sessionStorage.getItem("petlens-idempotency-key");
   }, []);
 
   function nextKey(name: string) {
@@ -75,6 +91,14 @@ export function SubmissionForm() {
     setDocuments(next.filter((item) => item.kind === "document"));
   }
 
+  function fileClientKey(file: File, entryName: string, taken: Set<string>) {
+    const assigned = assignFileKey(readFileKeyMap(sessionStorage.getItem("petlens-file-keys")), fileFingerprint(file, entryName), taken, () =>
+      crypto.randomUUID(),
+    );
+    sessionStorage.setItem("petlens-file-keys", JSON.stringify(assigned.map));
+    return assigned.key;
+  }
+
   async function addResearchFiles(list: File[]) {
     if (list.length === 0 || openingRef.current) return;
     openingRef.current = true;
@@ -84,8 +108,9 @@ export function SubmissionForm() {
       const videoFiles: LocalFile[] = [];
       const documentFiles: LocalFile[] = [];
       const rejectedFiles: RejectedFile[] = [];
+      const taken = new Set(filesRef.current.map((item) => item.clientFileKey));
       for (const file of list) {
-        const described = await describeIncomingFile(file, nextKey);
+        const described = await describeIncomingFile(file, nextKey, (entryName) => fileClientKey(file, entryName, taken));
         videoFiles.push(...described.videos);
         documentFiles.push(...described.documents);
         rejectedFiles.push(...described.rejected);
@@ -98,7 +123,7 @@ export function SubmissionForm() {
     }
   }
 
-  function continueToUpload() {
+  async function continueToUpload() {
     const parsed = researcherSchema.safeParse(researcher);
     if (!parsed.success) {
       const errors: Record<string, string> = {};
@@ -109,8 +134,26 @@ export function SubmissionForm() {
       setFieldErrors(errors);
       return;
     }
+    const consentResponse = await fetch("/api/consent");
+    const consentJson = (await consentResponse.json()) as {
+      ok?: boolean;
+      versionId?: number;
+      body?: string;
+      bodySha256?: string;
+      productionBlocked?: boolean;
+      permissionsConfigured?: boolean;
+    };
+    if (!consentResponse.ok || !consentJson.versionId || !consentJson.body || !consentJson.bodySha256) {
+      setNotice("Consent text is not available. Nothing was saved.");
+      return;
+    }
     setFieldErrors({});
     setResearcher(parsed.data);
+    setConsentVersionId(consentJson.versionId);
+    setConsentBody(consentJson.body);
+    setConsentBodySha256(consentJson.bodySha256);
+    setConsentBlocked(consentJson.productionBlocked ? "This consent text is a placeholder and is blocked in production." : null);
+    setPermissionsConfigured(consentJson.permissionsConfigured === true);
     setNotice(null);
     setStep(2);
   }
@@ -164,10 +207,10 @@ export function SubmissionForm() {
       const saved = await finalize(failed.length);
       if (!saved) return;
       if (saved.partial || failed.length > 0) {
-        setNotice(`Submission ${saved.submissionId} is recorded. Retry the files that failed.`);
+        setNotice(`Submission ${saved.submissionId} is recorded and is awaiting review. Completed files were kept. Retry the files that failed.`);
         return;
       }
-      setSyncPending(saved.syncPending);
+      setReceipt(saved);
       setConfirmedId(saved.submissionId);
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
@@ -190,34 +233,53 @@ export function SubmissionForm() {
   }
 
   async function ensureSubmission() {
+    if (!idempotencyRef.current) {
+      idempotencyRef.current = crypto.randomUUID();
+      sessionStorage.setItem("petlens-idempotency-key", idempotencyRef.current);
+    }
     if (submissionRef.current) return submissionRef.current;
+    if (!consentVersionId || !consentBodySha256 || !consent) throw new Error("Consent is required. Nothing was saved.");
     const response = await fetch("/api/submissions", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ intent: "create", record: { ...researcher, notes } }),
+      body: JSON.stringify({
+        intent: "create",
+        record: { ...researcher, notes },
+        idempotencyKey: idempotencyRef.current,
+        consentVersionId,
+        consentAccepted: true,
+        consentBodySha256,
+      }),
     });
-    const body = (await response.json()) as SubmitResponse;
+    const body = (await response.json()) as SubmitResponse & { uploadToken?: string | null; alreadyExisted?: boolean };
     if (!body.ok || body.saved || !("submissionId" in body) || !body.submissionId) {
       throw new Error("message" in body ? body.message : "The submission was not saved.");
     }
+    if (body.uploadToken) {
+      tokenRef.current = body.uploadToken;
+      sessionStorage.setItem("petlens-upload-token", body.uploadToken);
+    }
+    if (!tokenRef.current) throw new Error("The upload token is missing. Nothing was saved.");
     submissionRef.current = body.submissionId;
     sessionStorage.setItem("petlens-submission-id", body.submissionId);
     return body.submissionId;
   }
 
   async function uploadSources(items: LocalFile[], onlySource?: string) {
-    const submissionId = await ensureSubmission();
-    return runUploadQueue(
-      items,
-      1,
-      async (sourceKey) => {
-        const source = filesRef.current.find((item) => item.sourceKey === sourceKey);
-        if (!source) throw new Error("The file is no longer in the queue.");
-        if (source.file.name.toLowerCase().endsWith(".zip") || source.sourceName.toLowerCase().endsWith(".zip")) {
-          return uploadZip(submissionId, source, publish, () => filesRef.current);
-        }
-        return uploadChunked(submissionId, source, publish, () => filesRef.current);
-      },
+      const submissionId = await ensureSubmission();
+      const token = tokenRef.current ?? "";
+        return runUploadQueue(
+        items,
+        Math.min(Math.max(uploadConcurrency, 1), 4),
+        async (sourceKey) => {
+          const source = filesRef.current.find((item) => item.sourceKey === sourceKey);
+          if (!source) throw new Error("The file is no longer in the queue.");
+          const grouped = filesRef.current.filter((item) => item.sourceKey === sourceKey);
+          if (source.file.name.toLowerCase().endsWith(".zip") || source.sourceName.toLowerCase().endsWith(".zip")) {
+            return uploadZip(submissionId, token, source, grouped, publish, () => filesRef.current);
+          }
+          return uploadChunked(submissionId, token, source, publish, () => filesRef.current);
+        },
       publish,
       onlySource ? [onlySource] : undefined,
     );
@@ -226,10 +288,20 @@ export function SubmissionForm() {
   async function finalize(failedCount: number) {
     const submissionId = submissionRef.current;
     if (!submissionId) return null;
+    const dogPlans = dogs.map((dog) => ({
+      clientRef: dog.clientRef,
+      label: dog.label,
+      breedReported: dog.breed || null,
+      breedReportedStatus: dog.breed ? "provided" : "not_provided",
+      claimedDogPublicId: dog.claimedDogPublicId || null,
+      files: Object.entries(fileDogs)
+        .filter(([, dogRef]) => dogRef === dog.clientRef)
+        .map(([clientFileKey]) => clientFileKey),
+    }));
     const response = await fetch("/api/submissions", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ intent: "finalize", submissionId, failedCount, record: { ...researcher, notes } }),
+      headers: { "content-type": "application/json", "x-petlens-upload-token": tokenRef.current ?? "" },
+      body: JSON.stringify({ intent: "finalize", submissionId, failedCount, record: { ...researcher, notes }, dogs: dogPlans }),
     });
     const result = (await response.json()) as SubmitResponse;
     if (!isSavedSubmission(result)) {
@@ -239,17 +311,29 @@ export function SubmissionForm() {
     return result;
   }
 
-  if (confirmedId) {
+  if (confirmedId && receipt) {
     return (
       <FormFrame step={2}>
         <h1 className="text-2xl font-semibold text-navy">Submission received</h1>
-        <p className="mt-3 text-sm text-muted">
-          {syncPending
-            ? "The files were saved in Drive. The spreadsheet update is still pending, so those files do not need to be uploaded again."
-            : "The files and the sheet row were saved."}
+        <p className="mt-3 text-sm leading-6 text-muted">
+          PetLens has received this submission. It has not been reviewed, approved, or added to the research dataset.
         </p>
-        <p className="mt-6 text-sm text-navy">
-          Submission ID <span className="font-semibold">{confirmedId}</span>
+        <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
+          <SummaryItem label="Submission ID" value={receipt.submissionId} />
+          <SummaryItem label="Organization" value={receipt.organizationName || "Not recorded"} />
+          <SummaryItem label="Videos received" value={String(receipt.videoCount)} />
+          <SummaryItem label="Documents received" value={String(receipt.documentCount)} />
+          <SummaryItem label="Archives received" value={String(receipt.archiveCount)} />
+          <SummaryItem label="Files still needing attention" value={String(receipt.failedCount)} />
+          <SummaryItem label="Storage" value={receipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
+          <SummaryItem
+            label="Spreadsheet"
+            value={receipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
+          />
+          <SummaryItem label="Status" value="Received, awaiting review" />
+        </dl>
+        <p className="mt-6 text-sm leading-6 text-muted">
+          An administrator reviews the files next. Receiving an upload does not approve it for research use.
         </p>
       </FormFrame>
     );
@@ -323,7 +407,48 @@ export function SubmissionForm() {
           <p className="mt-3 text-sm leading-6 text-muted">
             Add videos and supporting documents together. A ZIP is opened, and each file inside is sorted into videos or documents.
           </p>
-          <div className="mt-8 space-y-8">
+            <div className="mt-8 space-y-8">
+            <DogPanel dogs={dogs} onChange={setDogs} />
+            {dogs.length > 0 && videos.length > 0 ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-sm font-semibold text-navy">Assign videos</h2>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const dog = dogs[0];
+                      if (!dog) return;
+                      setFileDogs(Object.fromEntries(videos.map((video) => [video.clientFileKey, dog.clientRef])));
+                    }}
+                  >
+                    Assign all to the first dog
+                  </Button>
+                </div>
+                <div className="max-h-80 space-y-2 overflow-y-auto border border-line bg-white p-3">
+                  {videos.map((video) => (
+                    <label key={video.clientFileKey} className="grid grid-cols-[minmax(0,1fr)_12rem] items-center gap-3 text-sm">
+                      <span className="truncate" title={video.name}>
+                        {video.name}
+                      </span>
+                      <select
+                        className="border border-line bg-white px-2 py-1"
+                        value={fileDogs[video.clientFileKey] ?? ""}
+                        onChange={(event) => setFileDogs((current) => ({ ...current, [video.clientFileKey]: event.target.value }))}
+                      >
+                        <option value="">Unassigned</option>
+                        {dogs.map((dog, index) => (
+                          <option key={dog.clientRef} value={dog.clientRef}>
+                            {dog.label || `Dog ${index + 1}`}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             <section className="border border-line" aria-label="Research files">
               <div className="border-b border-line px-4 py-4">
                 <h2 className="text-sm font-semibold text-navy">Research files</h2>
@@ -418,6 +543,11 @@ export function SubmissionForm() {
             </div>
             <div className="border border-line bg-surface px-4 py-4">
               <h2 className="text-sm font-semibold text-navy">Summary</h2>
+              <p className="mt-2 text-sm leading-6 text-muted">
+                {permissionsConfigured
+                  ? "Permission codes are configured. Leaving one blank does not grant dataset access."
+                  : "Usage permission codes have not been supplied yet. Leaving them blank does not grant dataset access."}
+              </p>
               <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
                 <SummaryItem label="Name" value={researcher.fullName} />
                 <SummaryItem label="Email" value={researcher.email} />
@@ -427,15 +557,7 @@ export function SubmissionForm() {
                 <SummaryItem label="Document count" value={String(documents.length)} />
               </dl>
             </div>
-            <label className="flex items-start gap-3 text-sm leading-6 text-navy">
-              <input type="checkbox" className="mt-1" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
-              <span>
-                I am submitting this information and these files to PetLens for storage and review. PetLens keeps my name, email,
-                organization, research description, and files in the petlens.app@gmail.com Drive folder for incoming videos, and records
-                the submission in the PetLens spreadsheet. Access is limited to the people who operate that account. Files are not
-                automatically approved, published, or used to train AI models. Questions about a submission can be sent to petlens.app@gmail.com.
-              </span>
-            </label>
+            <ConsentStep body={consentBody} checked={consent} blocked={consentBlocked} onChange={setConsent} />
             {notice ? (
               <p className="flex items-start gap-2 border border-line bg-white px-4 py-3 text-sm text-navy" role="alert">
                 <AlertCircle size={16} className="mt-0.5 shrink-0 text-danger" aria-hidden="true" />
@@ -588,15 +710,15 @@ function DropZone({
   );
 }
 
-function describeIncomingFile(file: File, nextKey: (name: string) => string): Promise<{
+function describeIncomingFile(file: File, nextKey: (name: string) => string, clientKey: (entryName: string) => string): Promise<{
   videos: LocalFile[];
   documents: LocalFile[];
   rejected: RejectedFile[];
 }> {
-  return classifyBrowserFile(file, nextKey);
+  return classifyBrowserFile(file, nextKey, clientKey);
 }
 
-async function classifyBrowserFile(file: File, nextKey: (name: string) => string) {
+async function classifyBrowserFile(file: File, nextKey: (name: string) => string, clientKey: (entryName: string) => string) {
   const header = new Uint8Array(await file.slice(0, Math.min(4, file.size)).arrayBuffer());
   const sourceKey = nextKey(file.name);
   if (hasZipMagic(header) || file.name.toLowerCase().endsWith(".zip")) {
@@ -605,22 +727,28 @@ async function classifyBrowserFile(file: File, nextKey: (name: string) => string
     }
     try {
       const entries = await listZipEntries(file);
-      return entriesToQueue(file, sourceKey, entries, nextKey);
+      return entriesToQueue(file, sourceKey, entries, nextKey, clientKey);
     } catch {
-      return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey)], documents: [], rejected: [] };
+      return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey, clientKey(file.name))], documents: [], rejected: [] };
     }
   }
   const classified = classifyDatasetFile(file.name, file.size);
   if (classified.kind === "rejected") {
     return { videos: [], documents: [], rejected: [{ key: nextKey(file.name), name: file.name, reason: classified.reason }] };
   }
-  const item = queuedFile(file, sourceKey, file.name, file.size, classified.kind, nextKey);
+  const item = queuedFile(file, sourceKey, file.name, file.size, classified.kind, nextKey, clientKey(file.name));
   return classified.kind === "video"
     ? { videos: [item], documents: [], rejected: [] }
     : { videos: [], documents: [item], rejected: [] };
 }
 
-function entriesToQueue(file: File, sourceKey: string, entries: { name: string; uncompressedSize: number }[], nextKey: (name: string) => string) {
+function entriesToQueue(
+  file: File,
+  sourceKey: string,
+  entries: { name: string; uncompressedSize: number }[],
+  nextKey: (name: string) => string,
+  clientKey: (entryName: string) => string,
+) {
   const videos: LocalFile[] = [];
   const documents: LocalFile[] = [];
   const rejected: RejectedFile[] = [];
@@ -636,7 +764,7 @@ function entriesToQueue(file: File, sourceKey: string, entries: { name: string; 
       rejected.push({ key: nextKey(name), name, reason: classified.reason });
       continue;
     }
-    const item = queuedFile(file, sourceKey, name, entry.uncompressedSize, classified.kind, nextKey);
+    const item = queuedFile(file, sourceKey, name, entry.uncompressedSize, classified.kind, nextKey, clientKey(name));
     if (classified.kind === "video") videos.push(item);
     else documents.push(item);
   }
@@ -646,7 +774,15 @@ function entriesToQueue(file: File, sourceKey: string, entries: { name: string; 
   return { videos, documents, rejected };
 }
 
-function queuedFile(file: File, sourceKey: string, name: string, size: number, kind: "video" | "document", nextKey: (name: string) => string): LocalFile {
+function queuedFile(
+  file: File,
+  sourceKey: string,
+  name: string,
+  size: number,
+  kind: "video" | "document",
+  nextKey: (name: string) => string,
+  clientFileKey: string,
+): LocalFile {
   return {
     key: nextKey(name),
     name,
@@ -658,6 +794,7 @@ function queuedFile(file: File, sourceKey: string, name: string, size: number, k
     error: null,
     uploadedBytes: 0,
     kind,
+    clientFileKey,
   };
 }
 
@@ -669,16 +806,16 @@ function setUploadBytes(sourceKey: string, uploadedBytes: number, publish: (item
   );
 }
 
-async function uploadChunked(submissionId: string, source: LocalFile, publish: (items: LocalFile[]) => void, current: () => LocalFile[]) {
+async function uploadChunked(submissionId: string, token: string, source: LocalFile, publish: (items: LocalFile[]) => void, current: () => LocalFile[]) {
   const started = await fetch("/api/uploads", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", "x-petlens-upload-token": token },
     body: JSON.stringify({
       submissionId,
       name: source.name,
       size: source.size,
       mime: source.file.type || "application/octet-stream",
-      idempotencyKey: `${submissionId}:${source.name}:${source.size}`,
+      clientFileKey: source.clientFileKey,
       relativePath: source.name,
     }),
   });
@@ -688,6 +825,7 @@ async function uploadChunked(submissionId: string, source: LocalFile, publish: (
     return [{ name: source.name, ok: true as const, fileId: startBody.fileId, kind: source.kind, size: source.size }];
   }
   let offset = Number(startBody.uploadedBytes) || 0;
+  if (offset >= source.size) throw new Error(startBody.message || "The file is stored for retry. Drive has not finished.");
   setUploadBytes(source.sourceKey, offset, publish, current());
   let fileId = startBody.fileId;
   while (offset < source.size) {
@@ -695,7 +833,7 @@ async function uploadChunked(submissionId: string, source: LocalFile, publish: (
     if (!range) throw new Error("The upload chunk was not readable.");
     const response = await fetch(`/api/uploads/${startBody.uploadId}`, {
       method: "PUT",
-      headers: { "content-range": `bytes ${range.start}-${range.end}/${source.size}` },
+      headers: { "content-range": `bytes ${range.start}-${range.end}/${source.size}`, "x-petlens-upload-token": token },
       body: source.file.slice(range.start, range.end + 1),
     });
     const body = (await response.json()) as { ok?: boolean; uploadedBytes?: number; fileId?: string; message?: string; complete?: boolean };
@@ -709,10 +847,14 @@ async function uploadChunked(submissionId: string, source: LocalFile, publish: (
   return [{ name: source.name, ok: true as const, fileId, kind: source.kind, size: source.size }];
 }
 
-function uploadZip(submissionId: string, source: LocalFile, publish: (items: LocalFile[]) => void, current: () => LocalFile[]) {
+function uploadZip(submissionId: string, token: string, source: LocalFile, grouped: LocalFile[], publish: (items: LocalFile[]) => void, current: () => LocalFile[]) {
   return new Promise<FileOutcome[]>((resolve, reject) => {
     const form = new FormData();
     form.set("submissionId", submissionId);
+    form.set("uploadToken", token);
+    form.set("clientFileKey", source.clientFileKey);
+    form.set("entries", JSON.stringify(grouped.map((item) => ({ name: item.name, clientFileKey: item.clientFileKey }))));
+    form.set("size", String(source.file.size));
     form.append("file", source.file, source.sourceName);
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/submissions");
@@ -723,7 +865,7 @@ function uploadZip(submissionId: string, source: LocalFile, publish: (items: Loc
     };
     xhr.onload = () => {
       const result = JSON.parse(xhr.responseText) as { ok?: boolean; files?: { name: string; ok: boolean; fileId?: string; message?: string; kind?: LocalFile["kind"]; size?: number }[]; message?: string };
-      if (xhr.status >= 200 && xhr.status < 300 && result.ok && result.files) {
+      if (xhr.status >= 200 && xhr.status < 300 && result.files) {
         resolve(
           result.files.map((file) => ({
             name: file.name,

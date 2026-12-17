@@ -33,9 +33,14 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
+# Approved wording and permission codes stay on the machine that inserts them.
+/consent/approved-consent.txt
+/permissions/approved-permission.json
+
 # env files
 .env*
 !.env.example
+!.env.local.example
 
 # vercel
 .vercel
@@ -43,3 +48,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+__pycache__/
+*.pyc
+/test-results/
+/playwright-report/
+/blob-report/

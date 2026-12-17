@@ -21,7 +21,7 @@ export async function uploadDriveRange(
   start: number,
   end: number,
   total: number,
-  body: BodyInit,
+  body: Uint8Array,
   fetchImpl: typeof fetch,
 ) {
   const response = await fetchImpl(sessionUrl, {
@@ -30,7 +30,7 @@ export async function uploadDriveRange(
       "content-length": String(end - start + 1),
       "content-range": `bytes ${start}-${end}/${total}`,
     },
-    body,
+    body: body as unknown as BodyInit,
   });
   if (response.status === 308) {
     const uploadedBytes = offsetFromRangeHeader(response.headers.get("range")) ?? end + 1;

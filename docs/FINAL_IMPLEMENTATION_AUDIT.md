@@ -1,5 +1,9 @@
 # Final implementation audit
 
+This file is a historical snapshot. Current status, including what is not verified against live Google, is in `docs/IMPLEMENTATION_STATUS.md`.
+
+# Final implementation audit (historical snapshot)
+
 Snapshot: commit `4a38c65` on `cursor/research-details-guidance-e680`, before the follow-on work in this change. No `.env` file is present. `psql` is not installed. Google credentials for petlens.app@gmail.com are not available in this environment.
 
 ## Checks at this snapshot

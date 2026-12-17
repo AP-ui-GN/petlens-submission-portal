@@ -1,14 +1,20 @@
-import { randomBytes } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
-import { getDatabase } from "@/server/db";
-import { withSubmissionLock } from "@/server/uploads/lock";
+import type { PoolClient } from "pg";
+import { isUuid } from "@/lib/ids";
+import { fileExtension } from "@/lib/research-files";
+import { getPool } from "@/server/db/pool";
+import { withTransaction } from "@/server/db/tx";
+import { decryptJson, encryptJson } from "@/server/security/secret";
+import { storedObjectName } from "@/server/storage/naming";
+import { dailyByteLimit } from "@/server/services/submissions";
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
 
 export type UploadSession = {
   id: string;
   submissionId: string;
+  internalSubmissionId: number;
   idempotencyKey: string;
+  clientFileKey: string;
   originalName: string;
   relativePath: string;
   category: string;
@@ -21,121 +27,343 @@ export type UploadSession = {
   error: string | null;
   expiresAt: string;
   tempPath: string | null;
+  storedName: string | null;
+  storageObjectId: number | null;
+  providerConfirmedBytes: number;
 };
 
 type SessionRow = {
   id: string;
+  public_id: string;
   submission_id: string;
-  idempotency_key: string;
-  original_name: string;
+  client_file_key: string;
+  original_filename: string;
   relative_path: string;
-  category: string;
-  size: number;
+  kind: string;
+  planned_size: string;
   mime_type: string;
-  storage_status: string;
-  drive_file_id: string | null;
-  drive_session_url: string | null;
-  uploaded_bytes: number;
-  error: string | null;
-  expires_at: string;
-  temp_path: string | null;
+  status: string;
+  provider_object_id: string | null;
+  provider_state_enc: Buffer | null;
+  uploaded_bytes: string;
+  last_error: string | null;
+  expires_at: Date;
+  stored_name: string | null;
+  storage_object_id: string | null;
+  provider_confirmed_bytes: string;
 };
 
+function containerKind(kind: string) {
+  if (kind === "document") return "documents";
+  if (kind === "archive") return "dataset";
+  return "videos";
+}
+
+async function attachContainer(client: PoolClient, storageObjectId: string, submissionId: string, kind: string) {
+  await client.query(
+    `UPDATE storage_objects
+     SET container_id = containers.id
+     FROM storage_containers containers
+     WHERE storage_objects.id = $1
+       AND storage_objects.container_id IS NULL
+       AND containers.submission_id = $2
+       AND containers.kind = $3`,
+    [storageObjectId, submissionId, containerKind(kind)],
+  );
+}
+
 function mapRow(row: SessionRow): UploadSession {
+  let driveSessionUrl: string | null = null;
+  if (row.provider_state_enc) {
+    try {
+      const state = decryptJson<{ driveSessionUrl?: string }>(row.provider_state_enc);
+      driveSessionUrl = state.driveSessionUrl ?? null;
+    } catch {
+      driveSessionUrl = null;
+    }
+  }
+  const status = row.status === "completed" ? "uploaded" : row.status === "reserved" ? "uploading" : row.status;
   return {
     id: row.id,
-    submissionId: row.submission_id,
-    idempotencyKey: row.idempotency_key,
-    originalName: row.original_name,
+    submissionId: row.public_id,
+    internalSubmissionId: Number(row.submission_id),
+    idempotencyKey: row.client_file_key,
+    clientFileKey: row.client_file_key,
+    originalName: row.original_filename,
     relativePath: row.relative_path,
-    category: row.category,
-    size: row.size,
+    category: row.kind,
+    size: Number(row.planned_size),
     mimeType: row.mime_type,
-    storageStatus: row.storage_status,
-    driveFileId: row.drive_file_id,
-    driveSessionUrl: row.drive_session_url,
-    uploadedBytes: row.uploaded_bytes,
-    error: row.error,
-    expiresAt: row.expires_at,
-    tempPath: row.temp_path,
+    storageStatus: status,
+    driveFileId: row.provider_object_id,
+    driveSessionUrl,
+    uploadedBytes: Number(row.uploaded_bytes),
+    error: row.last_error,
+    expiresAt: new Date(row.expires_at).toISOString(),
+    tempPath: null,
+    storedName: row.stored_name,
+    storageObjectId: row.storage_object_id ? Number(row.storage_object_id) : null,
+    providerConfirmedBytes: Number(row.provider_confirmed_bytes ?? 0),
   };
 }
 
-export function purgeExpiredSessions(db: DatabaseSync = getDatabase(), now = new Date()) {
-  db.prepare("DELETE FROM files WHERE expires_at < ? AND storage_status != 'uploaded'").run(now.toISOString());
+const SESSION_SQL = `
+  SELECT u.id, s.public_id, u.submission_id, u.client_file_key, u.original_filename, u.relative_path,
+         u.kind, u.planned_size, u.mime_type, u.status, u.provider_object_id, u.provider_state_enc,
+         u.uploaded_bytes, u.last_error, u.expires_at, u.stored_name, u.storage_object_id, u.provider_confirmed_bytes
+  FROM upload_sessions u
+  JOIN submissions s ON s.id = u.submission_id
+`;
+
+export async function purgeExpiredSessions(now = new Date()) {
+  await withTransaction(async (client) => {
+    const expired = await client.query<{ id: string; submission_id: string; planned_size: string; status: string }>(
+      `SELECT id, submission_id, planned_size, status FROM upload_sessions
+       WHERE expires_at < $1 AND status IN ('reserved', 'uploading', 'failed')
+       FOR UPDATE`,
+      [now.toISOString()],
+    );
+    for (const row of expired.rows) {
+      await client.query("UPDATE upload_sessions SET status = 'expired', updated_at = now() WHERE id = $1", [row.id]);
+      await client.query(
+        "UPDATE submissions SET reserved_bytes = GREATEST(reserved_bytes - $2, 0) WHERE id = $1",
+        [row.submission_id, Number(row.planned_size)],
+      );
+    }
+  });
 }
 
 export async function reserveUpload(input: {
-  db?: DatabaseSync;
   submissionId: string;
-  idempotencyKey: string;
+  clientFileKey?: string;
+  idempotencyKey?: string;
   name: string;
   relativePath: string;
   category: string;
   size: number;
   mimeType: string;
   maxSubmissionBytes: number;
-  storedBytes: number;
+  storedBytes?: number;
   now?: Date;
 }) {
-  const db = input.db ?? getDatabase();
-  const now = input.now ?? new Date();
-  purgeExpiredSessions(db, now);
-  return withSubmissionLock(input.submissionId, async () => {
-    const existing = db.prepare("SELECT * FROM files WHERE idempotency_key = ?").get(input.idempotencyKey) as SessionRow | undefined;
-    if (existing) {
-      if (existing.expires_at < now.toISOString() && existing.storage_status !== "uploaded") {
-        db.prepare("DELETE FROM files WHERE id = ?").run(existing.id);
-      } else {
-        return mapRow(existing);
+  const clientFileKey = input.clientFileKey ?? input.idempotencyKey ?? "";
+  if (!isUuid(clientFileKey)) throw new Error("Each file needs its own id. Nothing was saved.");
+  const kind = input.category === "archive" ? "archive" : input.category === "document" ? "document" : "video";
+  await purgeExpiredSessions(input.now);
+  return withTransaction(async (client) => {
+    const submission = await client.query<{ id: string; reserved_bytes: string; stored_bytes: string }>(
+      "SELECT id, reserved_bytes, stored_bytes FROM submissions WHERE public_id = $1 FOR UPDATE",
+      [input.submissionId],
+    );
+    const row = submission.rows[0];
+    if (!row) throw new Error("The submission id is missing.");
+    const existing = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.submission_id = $1 AND u.client_file_key = $2`, [
+      row.id,
+      clientFileKey,
+    ]);
+    if (existing.rows[0]) {
+      const current = existing.rows[0];
+      if (current.storage_object_id) await attachContainer(client, current.storage_object_id, row.id, current.kind);
+      if (current.status === "expired" || current.status === "aborted") {
+        const size = Number(current.planned_size);
+        if (Number(row.stored_bytes) + Number(row.reserved_bytes) + size > input.maxSubmissionBytes) {
+          throw new Error("This file would make the submission larger than the upload limit.");
+        }
+        await client.query("UPDATE submissions SET reserved_bytes = reserved_bytes + $2 WHERE id = $1", [row.id, size]);
+        const expires = new Date((input.now ?? new Date()).getTime() + SESSION_MS);
+        await client.query(
+          "UPDATE upload_sessions SET status = 'uploading', expires_at = $2, last_error = NULL, updated_at = now() WHERE id = $1",
+          [current.id, expires.toISOString()],
+        );
       }
+      const reloaded = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.id = $1`, [current.id]);
+      const revived = reloaded.rows[0];
+      if (!revived) throw new Error("The upload was not started.");
+      return mapRow(revived);
     }
-    const reservedRow = db.prepare("SELECT COALESCE(SUM(size), 0) AS total FROM files WHERE submission_id = ? AND storage_status != 'uploaded'").get(input.submissionId) as { total: number };
-    const reserved = Number(reservedRow?.total ?? 0);
-    if (input.storedBytes + reserved + input.size > input.maxSubmissionBytes) {
+    const reserved = Number(row.reserved_bytes);
+    const stored = Number(row.stored_bytes);
+    if (stored + reserved + input.size > input.maxSubmissionBytes) {
       throw new Error("This file would make the submission larger than the upload limit.");
     }
-    const id = `upl-${randomBytes(8).toString("hex")}`;
-    const expires = new Date(now.getTime() + SESSION_MS).toISOString();
-    db.prepare(
-      `INSERT INTO files (
-        id, submission_id, idempotency_key, original_name, relative_path, category, size, mime_type,
-        storage_status, uploaded_bytes, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'uploading', 0, ?)`,
-    ).run(id, input.submissionId, input.idempotencyKey, input.name, input.relativePath, input.category, input.size, input.mimeType, expires);
-    return mapRow(db.prepare("SELECT * FROM files WHERE id = ?").get(id) as SessionRow);
+    const daily = await client.query<{ bytes: string }>(
+      `INSERT INTO storage_daily_usage (day, bytes) VALUES (CURRENT_DATE, $1)
+       ON CONFLICT (day) DO UPDATE SET bytes = storage_daily_usage.bytes + EXCLUDED.bytes
+       WHERE storage_daily_usage.bytes + EXCLUDED.bytes <= $2
+       RETURNING bytes`,
+      [input.size, dailyByteLimit()],
+    );
+    if (!daily.rows[0]) throw new Error("The daily upload limit has been reached. Try again tomorrow.");
+    const storage = await client.query<{ id: string }>(
+      `INSERT INTO storage_objects (provider, stored_name, original_filename, size_bytes, mime_type, file_extension, status)
+       VALUES ('gdrive', 'pending', $1, $2, $3, $4, 'pending')
+       RETURNING id`,
+      [input.name, input.size, input.mimeType, fileExtension(input.name)],
+    );
+    const storageObjectId = storage.rows[0]?.id;
+    let publicFileId = "";
+    if (kind === "video") {
+      const video = await client.query<{ public_id: string }>(
+        `INSERT INTO videos (submission_id, storage_object_id, client_file_key) VALUES ($1, $2, $3) RETURNING public_id`,
+        [row.id, storageObjectId, clientFileKey],
+      );
+      publicFileId = video.rows[0]?.public_id ?? "";
+    } else if (kind === "document") {
+      const document = await client.query<{ public_id: string }>(
+        `INSERT INTO documents (submission_id, storage_object_id, client_file_key) VALUES ($1, $2, $3) RETURNING public_id`,
+        [row.id, storageObjectId, clientFileKey],
+      );
+      publicFileId = document.rows[0]?.public_id ?? "";
+    } else {
+      const archive = await client.query<{ id: string }>(
+        `INSERT INTO archives (submission_id, storage_object_id, client_file_key) VALUES ($1, $2, $3) RETURNING id`,
+        [row.id, storageObjectId, clientFileKey],
+      );
+      publicFileId = `ARC-${archive.rows[0]?.id ?? "0"}`;
+    }
+    const storedName = storedObjectName(publicFileId, input.name);
+    await client.query("UPDATE storage_objects SET stored_name = $2 WHERE id = $1", [storageObjectId, storedName]);
+    const expires = new Date((input.now ?? new Date()).getTime() + SESSION_MS);
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO upload_sessions (
+         submission_id, client_file_key, kind, storage_object_id, planned_size, status, expires_at,
+         original_filename, relative_path, mime_type, stored_name
+       ) VALUES ($1, $2, $3, $4, $5, 'reserved', $6, $7, $8, $9, $10)
+       RETURNING id`,
+      [row.id, clientFileKey, kind, storageObjectId, input.size, expires.toISOString(), input.name, input.relativePath, input.mimeType, storedName],
+    );
+    await client.query("UPDATE submissions SET reserved_bytes = reserved_bytes + $2, intake_status = 'uploading' WHERE id = $1", [
+      row.id,
+      input.size,
+    ]);
+    if (storageObjectId) await attachContainer(client, storageObjectId, row.id, kind);
+    const loaded = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.id = $1`, [inserted.rows[0]?.id]);
+    const session = loaded.rows[0];
+    if (!session) throw new Error("The upload was not started.");
+    return mapRow(session);
   });
 }
 
-export function saveDriveSession(db: DatabaseSync, id: string, sessionUrl: string) {
-  db.prepare("UPDATE files SET drive_session_url = ? WHERE id = ? AND drive_file_id IS NULL").run(sessionUrl, id);
+export async function saveDriveSession(id: string, sessionUrl: string) {
+  await getPool().query(
+    "UPDATE upload_sessions SET provider_state_enc = $2, status = 'uploading', updated_at = now() WHERE id = $1 AND status <> 'completed'",
+    [id, encryptJson({ driveSessionUrl: sessionUrl })],
+  );
 }
 
-export function recordChunk(db: DatabaseSync, id: string, uploadedBytes: number, fileId?: string) {
-  if (fileId) {
-    db.prepare(
-      "UPDATE files SET uploaded_bytes = ?, drive_file_id = ?, storage_status = 'uploaded', upload_date = ?, error = NULL WHERE id = ?",
-    ).run(uploadedBytes, fileId, new Date().toISOString(), id);
-    return;
-  }
-  db.prepare("UPDATE files SET uploaded_bytes = ?, storage_status = 'uploading', error = NULL WHERE id = ?").run(uploadedBytes, id);
+export async function clearDriveSession(id: string) {
+  await getPool().query(
+    "UPDATE upload_sessions SET provider_state_enc = NULL, provider_confirmed_bytes = 0, updated_at = now() WHERE id = $1 AND status <> 'completed'",
+    [id],
+  );
 }
 
-export function markUploadFailed(db: DatabaseSync, id: string, error: string) {
-  db.prepare("UPDATE files SET storage_status = 'failed', error = ? WHERE id = ? AND storage_status != 'uploaded'").run(error, id);
+export async function recordChunk(id: string, uploadedBytes: number, fileId?: string, sha256?: Buffer) {
+  await withTransaction(async (client) => {
+    if (!fileId) {
+      await client.query(
+        "UPDATE upload_sessions SET uploaded_bytes = $2, status = 'uploading', last_error = NULL, updated_at = now() WHERE id = $1 AND status <> 'completed'",
+        [id, uploadedBytes],
+      );
+      return;
+    }
+    const updated = await client.query<{ submission_id: string; planned_size: string; storage_object_id: string | null; kind: string }>(
+      `UPDATE upload_sessions
+       SET uploaded_bytes = $2, provider_object_id = $3, status = 'completed', last_error = NULL, updated_at = now()
+       WHERE id = $1 AND status <> 'completed'
+       RETURNING submission_id, planned_size, storage_object_id, kind`,
+      [id, uploadedBytes, fileId],
+    );
+    const row = updated.rows[0];
+    if (!row) return;
+    await client.query(
+      "UPDATE submissions SET reserved_bytes = GREATEST(reserved_bytes - $2, 0), stored_bytes = stored_bytes + $2 WHERE id = $1",
+      [row.submission_id, Number(row.planned_size)],
+    );
+    if (row.storage_object_id) {
+      await client.query(
+        `UPDATE storage_objects
+         SET status = 'stored', provider_object_id = $2, stored_at = now(), size_bytes = $3, sha256 = COALESCE($4, sha256),
+             container_id = COALESCE(container_id, (
+               SELECT containers.id
+               FROM upload_sessions sessions
+               JOIN storage_containers containers ON containers.submission_id = sessions.submission_id
+                 AND containers.kind = CASE sessions.kind
+                   WHEN 'document' THEN 'documents'
+                   WHEN 'archive' THEN 'dataset'
+                   ELSE 'videos'
+                 END
+               WHERE sessions.storage_object_id = storage_objects.id
+               LIMIT 1
+             ))
+         WHERE id = $1`,
+        [row.storage_object_id, fileId, uploadedBytes, sha256 ?? null],
+      );
+    }
+    if (row.kind !== "archive") {
+      await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+    }
+    if (row.kind === "video" && row.storage_object_id) {
+      const video = await client.query<{ id: string }>("SELECT id::text FROM videos WHERE storage_object_id = $1", [row.storage_object_id]);
+      if (video.rows[0]?.id) {
+        await client.query("INSERT INTO jobs (kind, payload) VALUES ('video.probe', $1::jsonb)", [JSON.stringify({ videoId: Number(video.rows[0].id) })]);
+      }
+    }
+  });
 }
 
-export function getUpload(db: DatabaseSync, id: string) {
-  const row = db.prepare("SELECT * FROM files WHERE id = ?").get(id) as SessionRow | undefined;
-  return row ? mapRow(row) : null;
+export async function releaseArchiveBytes(submissionPublicId: string, clientFileKey: string) {
+  const session = await getPool().query<{ id: string }>(
+    `SELECT u.id
+     FROM upload_sessions u
+     JOIN submissions s ON s.id = u.submission_id
+     WHERE s.public_id = $1 AND u.client_file_key = $2 AND u.kind = 'archive'`,
+    [submissionPublicId, clientFileKey],
+  );
+  const id = session.rows[0]?.id;
+  if (!id) return;
+  await getPool().query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+  await getPool().query(
+    `UPDATE archives
+     SET status = 'extracted', updated_at = now()
+     FROM upload_sessions sessions
+     WHERE sessions.id = $1 AND archives.storage_object_id = sessions.storage_object_id`,
+    [id],
+  );
 }
 
-export function listUploads(db: DatabaseSync, submissionId: string) {
-  const rows = db.prepare("SELECT * FROM files WHERE submission_id = ?").all(submissionId) as SessionRow[];
-  return rows.map(mapRow);
+export async function markArchiveExtractionFailed(submissionPublicId: string, clientFileKey: string) {
+  await getPool().query(
+    `UPDATE archives
+     SET status = 'failed', updated_at = now()
+     FROM upload_sessions sessions
+     JOIN submissions s ON s.id = sessions.submission_id
+     WHERE s.public_id = $1
+       AND sessions.client_file_key = $2
+       AND sessions.kind = 'archive'
+       AND archives.storage_object_id = sessions.storage_object_id
+       AND archives.status <> 'extracted'`,
+    [submissionPublicId, clientFileKey],
+  );
 }
 
-/** Client-visible session. The Drive session URL stays on the server. */
+export async function markUploadFailed(id: string, error: string) {
+  await getPool().query(
+    "UPDATE upload_sessions SET status = 'failed', last_error = $2, updated_at = now() WHERE id = $1 AND status <> 'completed'",
+    [id, error],
+  );
+}
+
+export async function getUpload(id: string) {
+  const result = await getPool().query<SessionRow>(`${SESSION_SQL} WHERE u.id = $1`, [id]);
+  return result.rows[0] ? mapRow(result.rows[0]) : null;
+}
+
+export async function listUploads(submissionId: string) {
+  const result = await getPool().query<SessionRow>(`${SESSION_SQL} WHERE s.public_id = $1 ORDER BY u.created_at`, [submissionId]);
+  return result.rows.map(mapRow);
+}
+
 export function publicUpload(session: UploadSession) {
   return {
     uploadId: session.id,
@@ -144,6 +372,21 @@ export function publicUpload(session: UploadSession) {
     uploadedBytes: session.uploadedBytes,
     status: session.storageStatus,
     fileId: session.driveFileId,
+    storedName: session.storedName,
     complete: session.storageStatus === "uploaded" && Boolean(session.driveFileId),
   };
+}
+
+export async function releaseReservation(client: PoolClient, sessionId: string) {
+  const row = await client.query<{ submission_id: string; planned_size: string; status: string }>(
+    "SELECT submission_id, planned_size, status FROM upload_sessions WHERE id = $1 FOR UPDATE",
+    [sessionId],
+  );
+  const session = row.rows[0];
+  if (!session || session.status === "completed" || session.status === "expired") return;
+  await client.query("UPDATE upload_sessions SET status = 'aborted', updated_at = now() WHERE id = $1", [sessionId]);
+  await client.query("UPDATE submissions SET reserved_bytes = GREATEST(reserved_bytes - $2, 0) WHERE id = $1", [
+    session.submission_id,
+    Number(session.planned_size),
+  ]);
 }

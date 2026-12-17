@@ -1,0 +1,175 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { getPool } from "@/server/db/pool";
+import { dataKey } from "@/server/security/secret";
+
+export type VideoFilter = {
+  breed?: string;
+  gaitType?: string;
+  surface?: string;
+  reviewStatus?: string;
+  submission?: string;
+  limit?: number;
+  cursor?: string;
+  datasetOnly?: boolean;
+  accessUserId?: number;
+};
+
+export async function listVideos(filter: VideoFilter, includePii: boolean) {
+  const limit = Math.min(Math.max(filter.limit ?? 100, 1), 500);
+  const cursor = filter.cursor ? Number(Buffer.from(filter.cursor, "base64url").toString("utf8")) : 0;
+  const result = await getPool().query(
+    `SELECT v.id, v.public_id, s.public_id AS submission_public_id, dogs.public_id AS dog_public_id,
+            so.original_filename, so.size_bytes, so.mime_type, so.status AS upload_status, so.sha256,
+            v.review_status, v.recorded_on, v.recorded_on_status, v.surface_code, v.surface_status,
+            v.camera_angle_code, v.camera_angle_status, v.gait_type_code, v.gait_type_status,
+            v.is_slow_motion, v.is_slow_motion_status, v.usage_permission_code, v.usage_permission_status,
+            de.breed_reported, r.email, r.full_name
+     FROM videos v
+     JOIN submissions s ON s.id = v.submission_id
+     JOIN researchers r ON r.id = s.researcher_id
+     LEFT JOIN dog_entries de ON de.id = v.dog_entry_id
+     LEFT JOIN dogs ON dogs.id = de.dog_id
+     LEFT JOIN storage_objects so ON so.id = v.storage_object_id
+     LEFT JOIN usage_permission_types p ON p.code = COALESCE(v.usage_permission_code, s.default_usage_permission_code)
+     WHERE v.deleted_at IS NULL AND v.id > $1
+       AND ($2::text IS NULL OR de.breed_reported = $2)
+       AND ($3::text IS NULL OR v.gait_type_code = $3)
+       AND ($4::text IS NULL OR v.surface_code = $4)
+       AND ($5::text IS NULL OR v.review_status = $5)
+       AND ($6::text IS NULL OR s.public_id = $6)
+       AND ($8::boolean = false OR (v.review_status = 'approved' AND p.allows_dataset_access IS TRUE))
+       AND ($9::bigint IS NULL OR EXISTS (
+         SELECT 1 FROM access_grants g
+         WHERE g.user_id = $9 AND g.revoked_at IS NULL AND (g.expires_at IS NULL OR g.expires_at > now())
+           AND (
+             g.scope_type = 'all_approved'
+             OR (g.scope_type = 'submission' AND g.scope_id = s.public_id)
+             OR (g.scope_type = 'dog' AND g.scope_id = dogs.public_id)
+           )
+       ))
+     ORDER BY v.id
+     LIMIT $7`,
+    [
+      cursor,
+      filter.breed ?? null,
+      filter.gaitType ?? null,
+      filter.surface ?? null,
+      filter.reviewStatus ?? null,
+      filter.submission ?? null,
+      limit + 1,
+      filter.datasetOnly === true,
+      filter.accessUserId ?? null,
+    ],
+  );
+  const page = result.rows.slice(0, limit);
+  const next = result.rows.length > limit ? Buffer.from(String(page[page.length - 1]?.id ?? "")).toString("base64url") : null;
+  return {
+    data: page.map((row) => videoJson(row, includePii)),
+    next_cursor: next,
+  };
+}
+
+export function videoJson(row: Record<string, unknown>, includePii: boolean) {
+  const body: Record<string, unknown> = {
+    id: row.public_id,
+    submission_id: row.submission_public_id,
+    dog_id: row.dog_public_id,
+    original_filename: row.original_filename,
+    size_bytes: row.size_bytes == null ? null : Number(row.size_bytes),
+    review_status: row.review_status,
+    upload_status: row.upload_status,
+    recorded_on: field(row.recorded_on_status, row.recorded_on),
+    surface: field(row.surface_status, row.surface_code),
+    camera_angle: field(row.camera_angle_status, row.camera_angle_code),
+    gait_type: field(row.gait_type_status, row.gait_type_code),
+    is_slow_motion: field(row.is_slow_motion_status, row.is_slow_motion),
+    usage_permission: field(row.usage_permission_status, row.usage_permission_code),
+    breed: row.breed_reported ?? null,
+    sha256: row.sha256 ? Buffer.from(row.sha256 as Buffer).toString("hex") : null,
+  };
+  if (includePii) body.researcher = { name: row.full_name, email: row.email };
+  return body;
+}
+
+function field(status: unknown, value: unknown) {
+  return { status: status ?? "not_provided", value: status === "provided" ? value : null };
+}
+
+export function videosToCsv(rows: Array<Record<string, unknown>>) {
+  const header = ["id", "submission_id", "dog_id", "original_filename", "review_status", "gait_type", "surface", "breed"];
+  const lines = [header.join(",")];
+  for (const row of rows) {
+    lines.push(
+      [
+        row.id,
+        row.submission_id,
+        row.dog_id,
+        row.original_filename,
+        row.review_status,
+        (row.gait_type as { value?: unknown } | undefined)?.value,
+        (row.surface as { value?: unknown } | undefined)?.value,
+        row.breed,
+      ]
+        .map((value) => csvCell(value))
+        .join(","),
+    );
+  }
+  return lines.join("\n");
+}
+
+export function csvCell(value: unknown) {
+  const text = value == null ? "" : String(value);
+  const guarded = /^[=+\-@]/.test(text) ? `'${text}` : text;
+  if (/[",\n]/.test(guarded)) return `"${guarded.replaceAll('"', '""')}"`;
+  return guarded;
+}
+
+export function signDownload(videoPublicId: string, principal: string, ttlSeconds = 300) {
+  const expiresAt = Date.now() + ttlSeconds * 1000;
+  const payload = Buffer.from(JSON.stringify({ videoPublicId, principal, expiresAt })).toString("base64url");
+  const signature = createHmac("sha256", dataKey()).update(payload).digest("base64url");
+  return { token: `${payload}.${signature}`, expiresAt: new Date(expiresAt).toISOString() };
+}
+
+export function readDownloadToken(token: string) {
+  const [payload, signature] = token.split(".");
+  if (!payload || !signature) return null;
+  const expected = createHmac("sha256", dataKey()).update(payload).digest("base64url");
+  const left = Buffer.from(signature);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length || !timingSafeEqual(left, right)) return null;
+  const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { videoPublicId: string; principal: string; expiresAt: number };
+  if (parsed.expiresAt < Date.now()) return null;
+  return parsed;
+}
+
+export async function datasetVideoAllowed(publicId: string, scope: { allApproved?: boolean; submissionId?: string; dogId?: string }) {
+  const result = await getPool().query<{
+    id: string;
+    review_status: string;
+    allows: boolean | null;
+    submission_public_id: string;
+    dog_public_id: string | null;
+    provider_object_id: string | null;
+    original_filename: string | null;
+    size_bytes: string | null;
+    status: string | null;
+  }>(
+    `SELECT v.id::text, v.review_status, p.allows_dataset_access AS allows, s.public_id AS submission_public_id,
+            dogs.public_id AS dog_public_id, so.provider_object_id, so.original_filename, so.size_bytes::text, so.status
+     FROM videos v
+     JOIN submissions s ON s.id = v.submission_id
+     LEFT JOIN usage_permission_types p ON p.code = COALESCE(v.usage_permission_code, s.default_usage_permission_code)
+     LEFT JOIN dog_entries de ON de.id = v.dog_entry_id
+     LEFT JOIN dogs ON dogs.id = de.dog_id
+     LEFT JOIN storage_objects so ON so.id = v.storage_object_id
+     WHERE v.public_id = $1 AND v.deleted_at IS NULL`,
+    [publicId],
+  );
+  const row = result.rows[0];
+  if (!row || row.review_status !== "approved" || row.allows !== true) return null;
+  if (row.status !== "stored" && row.status !== "verified") return null;
+  if (scope.submissionId && scope.submissionId !== row.submission_public_id) return null;
+  if (scope.dogId && scope.dogId !== row.dog_public_id) return null;
+  return row;
+}
