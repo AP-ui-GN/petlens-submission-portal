@@ -6,7 +6,7 @@ import type { GoogleConfig } from "@/server/google/config";
 import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { submissionRow, upsertSubmissionRow } from "@/server/google/submit";
-import { ensureSubmissionTree } from "@/server/storage/adapters/google-drive";
+import { ensureSubmissionTree, findSubmissionFolder } from "@/server/storage/adapters/google-drive";
 import { currentConsentVersion, productionIntakeBlock } from "@/server/services/consent";
 import { applyDogPlan, type DogPlan } from "@/server/services/identity";
 import { hashToken, newSecretToken, tokenMatches } from "@/server/security/token";
@@ -179,6 +179,18 @@ export async function rememberContainers(
 export async function prepareDriveTree(config: GoogleConfig, submissionId: string, fetchImpl: typeof fetch = fetch) {
   const token = await requestAccessToken(config, fetchImpl);
   await assertPetLensAccount(token, fetchImpl);
+  const existingId = await findSubmissionFolder(token, submissionId, fetchImpl);
+  const owned = await getPool().query<{ provider_container_id: string }>(
+    `SELECT c.provider_container_id
+     FROM storage_containers c
+     JOIN submissions s ON s.id = c.submission_id
+     WHERE s.public_id = $1 AND c.kind = 'root'`,
+    [submissionId],
+  );
+  const ownedId = owned.rows[0]?.provider_container_id ?? "";
+  if (existingId && existingId !== ownedId) {
+    throw new SubmissionNotSaved("A Drive folder with this submission id already exists. Nothing was saved.");
+  }
   const tree = await ensureSubmissionTree(token, submissionId, fetchImpl);
   await rememberContainers(submissionId, tree);
   return tree;
