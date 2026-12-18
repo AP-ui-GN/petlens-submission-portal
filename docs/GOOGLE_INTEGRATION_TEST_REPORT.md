@@ -249,6 +249,29 @@ Synthetic submission `PL-2026-8802` was created under the existing `01 - Incomin
 
 None. The ownership guard from the earlier commit on this branch is unchanged.
 
+## 17. Research-data audit
+
+Prepared: 17 Dec 2026, about 9:25 PM America/New_York, on `cursor/research-data-architecture-e680` at the then-current pull request #10 head `402c435`. Pull request #10 was still open. `main` was still `56aab9a`. One `verify` check on that head was still running. Browser and docker on that head had passed. Pull request #8 was open, conflicting, and was not merged.
+
+No new Google call was made in this audit. No code change. The documents are `docs/PETLENS_DATA_REQUIREMENTS.md`, `docs/PETLENS_DATA_ARCHITECTURE.md`, `docs/GOOGLE_SHEETS_DATA_MAPPING.md`, and `docs/PETLENS_OPERATIONS_GUIDE.md`.
+
+| Requirement | Result |
+| --- | --- |
+| Unique `PL-…` submission id, many submissions per email and per organization | **PASS** in the schema and create path. Not re-tested live |
+| Persistent `DOG-…` id and per-submission entries that are not overwritten | **PASS** in the schema. A new entry still inserts a new dog. A claimed id stays pending until an administrator confirms it |
+| Unique `VID-…` id, filename is not the identity, many recordings per dog | **PASS** in the schema and in the earlier live duplicate-name test |
+| Gait, surface, camera angle, slow motion, and recording date with `unknown` distinct from `not_provided` | **PASS** in PostgreSQL. Not columns on `VIDEO INVENTORY` |
+| Technical metadata without replacing the file | **PASS** in `video_technical_metadata`. Live probe of synthetic bytes failed closed. Section 15 |
+| Documents separate from videos, archives separate from extracted files | **PASS** in the schema and in the earlier zip test |
+| Health, injuries, sex, organization type | **BLOCKED** as collection. No columns. Sheet health and injury cells are written blank on purpose |
+| `RESPONSES` | **PASS** as a decision not to write it. The 22 form columns are not stored as answers. Stored research text is on the submission |
+| Five consent columns | **FAIL** as a representation of five decisions. The writer copies one `default_usage_permission_status` into all five. PostgreSQL stores one default code and an optional per-video code. No approved permission codes exist |
+| `BATCH SUBMISSIONS` | **PASS** as a per-submission upload count, not a multi-submission batch. There is no batch table. The operational tab is absent and was not created |
+| Live sheet create, update, and retry | **BLOCKED.** No test spreadsheet id. The operational workbook was not written |
+| Folder ids saved in the host environment | **BLOCKED.** Verified in a test process only. `.env.local` still lacks the three names |
+| Drive ownership guard | **PASS.** Mocked tests on the earlier commit. Not repeated live |
+| Full automated suite, typecheck, and ESLint | **PASS** on this documentation commit. `npm test` passed 104 tests. `npx tsc --noEmit` and ESLint passed. No application code changed, so this is not a new live Google result |
+
 ## 10. Tests that could not be executed
 
 | Test | Why |
@@ -269,6 +292,6 @@ None. The ownership guard from the earlier commit on this branch is unchanged.
 
 ## 12. Verdict
 
-**GOOGLE INTEGRATION PARTIALLY VERIFIED**
+**GOOGLE SHEETS INTEGRATION INCOMPLETE**
 
-Drive authentication, the existing folder hierarchy, upload, duplicate names, zip extraction, a forced interrupted upload, worker organization into the existing `02` and `03` folders, and a 256 MiB upload were verified. Sheets synchronization was not run. The only spreadsheet id available is the operational workbook, and several portal columns are still blank or unused, including all of `RESPONSES`. Production consent and permission codes are not installed. This is not a production-readiness verdict.
+Drive authentication, folder hierarchy, upload, duplicate names, zip extraction, an interrupted upload, worker moves into the existing `02` and `03` folders, and a 256 MiB upload were verified earlier on this branch. The research model in PostgreSQL is in place for submissions, dogs, videos, documents, archives, and unknown-versus-missing facts. Sheets still copy one permission status into five columns, leave health and injury cells blank because those facts are not stored, and omit gait and technical metadata from `VIDEO INVENTORY` so the operational header is not broken. `RESPONSES` is intentionally not written. No test spreadsheet exists, so live sheet create, update, and retry were not run. Production consent is not installed. This is not a production-readiness verdict.
