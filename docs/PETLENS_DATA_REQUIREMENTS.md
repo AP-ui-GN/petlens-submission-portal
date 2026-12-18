@@ -105,7 +105,7 @@ An archive is an `archives` row, not a video. Extracted videos and documents poi
 | Per-video code | Optional | `videos.usage_permission_code` |
 | Submission default code | Optional | `submissions.default_usage_permission_code` |
 
-The placeholder consent version is not approved legal wording. A video with no permission code stays `not_provided` and is not a grant. One general status is not five independent permissions. The sheet currently copies `default_usage_permission_status` into five columns. That is a workbook-shaped copy, not five decisions. See `docs/GOOGLE_SHEETS_DATA_MAPPING.md`.
+The placeholder consent version is not approved legal wording. A video with no permission code stays `not_provided` and is not a grant. The sheet writes the consent version label in `Submission Authorization` and leaves the five permission columns blank. See `docs/GOOGLE_SHEETS_DATA_MAPPING.md` and `docs/PETLENS_DATA_DECISION_REGISTER.md`.
 
 ## What is not a research response store
 
@@ -114,3 +114,39 @@ The operational `RESPONSES` tab is the original form export. The portal does not
 ## Batch
 
 There is no batch entity. `BATCH SUBMISSIONS` in the sheet writer is one row per submission, with counts of upload sessions. It does not group several submissions under one batch id.
+
+## Field register
+
+Who provides the value is the researcher, unless the row says otherwise. Review means an administrator or the worker, not a legal approval.
+
+| Field | Why | Required | Unknown ok | Provider | PostgreSQL | Sheet |
+| --- | --- | --- | --- | --- | --- | --- |
+| Submission id | Trace the dataset | Yes | No | System | `submissions.public_id` | `SUBMISSIONS.ID` |
+| Full name | Follow-up | Yes | No | Researcher | `researchers.full_name` | `OWNER DATA.Full Name`, `SUBMISSIONS.name` |
+| Email | Identity of the person | Yes | No | Researcher | `researchers.email` | `OWNER DATA.Email`, `SUBMISSIONS.email` |
+| Organization | Institution | Yes | No | Researcher | `organizations.name` | `SUBMISSIONS.organization` |
+| Organization type | Not collected | — | — | — | None | None |
+| Field of research | Study context | Yes | No | Researcher | `submissions.field_of_research` | `SUBMISSIONS.field` |
+| Research details | Study context | Optional | Blank | Researcher | `submissions.research_details` | `SUBMISSIONS.details` |
+| Notes | Free description, including gait prose | Required by the form | No | Researcher | `submissions.notes` | `SUBMISSIONS.notes` |
+| Intake status | Pipeline state | Yes | No | System | `submissions.intake_status` | `SUBMISSIONS.status` as Received or Partial |
+| Dog id | Persistent animal | Yes | No | System | `dogs.public_id` | `DOG DATA.Dog ID`, `DOG INVENTORY` |
+| Dog label | Research name | Optional | Blank | Researcher | `dog_entries.researcher_label` | `DOG DATA.Dog Name` |
+| Breed | Cohort | Optional | Yes | Researcher | `dog_entries.breed_reported` plus status | `DOG DATA.Breed` when provided. Status is not a column |
+| Age months | Cohort | Optional | Yes | Researcher | `dog_entries.age_months` plus status | `DOG DATA.Age` |
+| Weight kg | Cohort | Optional | Yes | Researcher | `dog_entries.weight_kg` plus status | `DOG DATA.Weight` |
+| Health, injuries, sex | Not collected | — | — | — | None | Health and injury cells are blank. No sex column |
+| Claimed dog id | Link to an existing dog | Optional | Blank | Researcher, then admin confirms | `dog_entries.claimed_dog_public_id` | `DOG ENTRIES.Claimed Dog ID` |
+| Video id | One recording | Yes | No | System | `videos.public_id` | `VIDEO INVENTORY.Video ID` |
+| Original filename | Human recognition | Yes | No | Researcher | `storage_objects.original_filename` | `VIDEO INVENTORY` and `DOCUMENT INVENTORY` |
+| Stored filename | Uniqueness on Drive | Yes | No | System | `storage_objects.stored_name` | Not a sheet column |
+| Drive file id and link | Trace the bytes | After upload | No | System | `storage_objects.provider_object_id` | Inventory drive columns |
+| File size and SHA-256 | Integrity | After upload | No | System | `storage_objects` | SHA-256 is on the inventory tabs. Size is not |
+| Recording date, surface, camera, gait, slow motion | Recording context | Optional | Yes | Researcher, when sent | `videos` columns plus `field_status` | Not on `VIDEO INVENTORY`. Gait, surface, and breed are on the admin CSV |
+| Review and organization | Admin and worker | Yes | No | Admin, worker | `videos.review_status`, `organization_status` | Review is on `VIDEO INVENTORY`. Organization is not |
+| Duration, width, height, fps, codecs | Technical description | When probe succeeds | Probe can fail | ffprobe | `video_technical_metadata` | Not on the sheet |
+| Document id and category | Papers and protocols | Id yes, category optional | Blank category | System and researcher | `documents` | Document id and filename only |
+| Archive id and status | Keep the zip distinct | Yes | No | System | `archives` | `ARCHIVE INVENTORY` |
+| Consent version | Which wording was recorded | Yes | No | System | `consent_versions.version_label` | `CONSENT.Submission Authorization` |
+| Five permission columns | Legacy workbook shape | — | — | Not collected as five answers | One optional code | Blank. Not grants |
+| Form `RESPONSES` answers that are not in the tables above | Legacy export only | — | — | Old form | Not stored | Not written |

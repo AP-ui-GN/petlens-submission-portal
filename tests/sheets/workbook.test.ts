@@ -44,6 +44,11 @@ describe("observed workbook tabs", () => {
     assert.equal(owner.values.some((row) => row[0] === "FORM-OWNER" && row[1] === "Existing Person"), true);
     assert.equal(owner.values.some((row) => row[0] === created.submissionId), true);
     assert.equal(puts.some((body) => body.includes("RESPONSES")), false);
+    const consent = puts.map((body) => JSON.parse(body) as { values: string[][] }).find((body) => body.values[0]?.[0] === "Submission ID");
+    const consentRow = consent?.values.find((row) => row[0] === created.submissionId);
+    assert.ok(consentRow);
+    assert.equal(consentRow[4], "placeholder-not-for-production");
+    assert.deepEqual(consentRow.slice(5, 10), ["", "", "", "", ""]);
   });
 
   it("does not write OWNER DATA when its header is different", async () => {
