@@ -1,6 +1,8 @@
 # Google integration test report
 
-Prepared: 17 Dec 2026, about 8:50 PM America/New_York.
+Prepared: 17 Dec 2026, about 8:50 PM America/New_York. Completion pass: 17 Dec 2026, about 9:16 PM America/New_York.
+
+The completion pass is in sections 13 through 16. It does not replace the earlier evidence. Where a later section repeats a case, the later result is the current one.
 
 ## 1. Starting point
 
@@ -134,30 +136,139 @@ The live dataset already contains `PL-2026-0001`. A new database starts its year
 
 No other live failure was found in the upload path that was exercised.
 
+## 13. Drive configuration
+
+The three missing names are still absent from `.env.local` and from the process environment that starts the app. This pass confirmed the existing folders, then set the three ids only inside the test process. They were not written to a file and they are not printed here.
+
+Read-only check on 17 Dec 2026, about 9:16 PM America/New_York:
+
+| Folder | Check | Result |
+| --- | --- | --- |
+| Configured `GOOGLE_INCOMING_FOLDER_ID` | Name is `01 - Incoming Videos`, one parent | **PASS** |
+| That parent | Name is `Petlens Dataset` | **PASS** |
+| `02 - Approved Videos` | One parent, and that parent is `Petlens Dataset` | **PASS** |
+| `03 - Rejected Videos` | One parent, and that parent is `Petlens Dataset` | **PASS** |
+| Account | `assertPetLensAccount` accepted the token | **PASS** |
+
+No folder was created for this check.
+
+Where each variable is read:
+
+| Name | Where |
+| --- | --- |
+| All four folder ids | `readDriveFolderConfig` in `src/server/storage/drive-folders.ts`. Any blank value makes the function return null |
+| Incoming | `findIncomingVideosFolder`, used before a submission folder is created |
+| Approved and rejected | `reviewDestinationFolder`, used by `organizeReviewedVideo` |
+| Root, again, before a move | `GoogleDriveStorage.move` |
+| All eight Google names, including these three | `missingGoogleEnv` in `src/server/env.ts`, which `GET /api/health/ready` returns as names only. The worker logs the same missing names at startup |
+
+How to configure them, without creating folders:
+
+1. In Drive, as `petlens.app@gmail.com`, open the existing `Petlens Dataset` folder. Copy its id into `GOOGLE_DATASET_ROOT_FOLDER_ID`.
+2. Open the existing `02 - Approved Videos` inside that folder. Copy its id into `GOOGLE_APPROVED_FOLDER_ID`.
+3. Open the existing `03 - Rejected Videos` inside that folder. Copy its id into `GOOGLE_REJECTED_FOLDER_ID`.
+4. Leave `GOOGLE_INCOMING_FOLDER_ID` as the existing `01 - Incoming Videos` id.
+5. Put all four in the web process and the worker process. For this repository that is gitignored `.env.local` for local `next` and `npm run worker`, or the host secret store for a deployment. Do not prefix them with `NEXT_PUBLIC_`.
+6. Restart both processes. `GET /api/health/ready` lists any name that is still empty. It does not accept a folder found by name.
+
+The application then calls Drive `files.get` and requires each of incoming, approved, and rejected to be an untrashed folder with exactly one parent chain that reaches the configured root. A wrong id fails closed.
+
+## 14. Sheets schema and test workbook
+
+No test spreadsheet id exists. Every Sheets URL is built from `GOOGLE_SHEET_ID`. The configured id is the operational workbook `Data - PETLENS FORM`. This pass did not write to it. The guarded fetch counted 0 sheet writes and 0 Drive deletes.
+
+| Tab | What the code does | Live workbook |
+| --- | --- | --- |
+| `SUBMISSIONS` | Created if missing. Upsert by column A. A second sync updates that row | Present. Header matches |
+| `OWNER DATA` | Updated only when the tab exists and the header matches. Missing tab is skipped. Rows replaced by submission id. Foreign ids kept | Present. Header matches |
+| `DOG DATA` | Same rule | Present. Header matches |
+| `CONSENT` | Same rule | Present. Header matches |
+| `VIDEO INVENTORY` | Created if missing. Portal rows replaced. Foreign ids kept | Present. Header matches the code |
+| `DOCUMENT INVENTORY` | Same | Present. Header matches the code |
+| `DOG INVENTORY` | Same | Present. Header matches the code |
+| `DOG ENTRIES` | Same | Present. Header matches the code |
+| `ARCHIVE INVENTORY` | Same | Present. Header matches the code |
+| `BATCH SUBMISSIONS` | Created when missing, then held to its header | **Absent.** Not created |
+| `RESPONSES` | Never read and never written | Present. 22 form columns. Not a portal tab |
+
+Required headers from the implementation:
+
+| Tab | Columns |
+| --- | --- |
+| `SUBMISSIONS` | `ID`, `name`, `email`, `organization`, `field`, `details`, `date`, `video count`, `document count`, `Drive references`, `status`, `notes` |
+| `OWNER DATA` | `Owner ID`, `Full Name`, `Email`, `Submission Date` |
+| `DOG DATA` | `Dog ID`, `Owner ID`, `Dog Name`, `Breed`, `Age`, `Weight`, `Reported Health Concerns`, `Previous Injuries or Surgeries`, `Video ID`, `Video Link` |
+| `CONSENT` | `Submission ID`, `Owner ID`, `Dog ID`, `Video ID`, `Submission Authorization`, `Research Permission`, `AI Development Permission`, `AI Training Permission`, `Testing Permission`, `Publication Permission`, `Consent Date` |
+| `VIDEO INVENTORY` | `Video ID`, `Submission ID`, `Original filename`, `Review`, `Drive file id`, `Drive link`, `SHA-256` |
+| `DOCUMENT INVENTORY` | `Document ID`, `Submission ID`, `Original filename`, `Drive file id`, `Drive link`, `SHA-256` |
+| `DOG INVENTORY` | `Dog ID`, `Status`, `Confirmed breed`, `Entry count` |
+| `DOG ENTRIES` | `Dog ID`, `Submission ID`, `Label`, `Claimed Dog ID` |
+| `ARCHIVE INVENTORY` | `Archive row`, `Submission ID`, `Status`, `Original filename`, `Drive file id`, `Drive link`, `SHA-256` |
+| `BATCH SUBMISSIONS` | `Submission ID`, `Organization`, `Total files`, `Successful uploads`, `Failed uploads`, `Pending uploads`, `Batch completion status` |
+
+Mappings that are not a full copy of the form or the database:
+
+- `RESPONSES` is not implemented. Research text is stored on the submission and would be written to `SUBMISSIONS` columns `field`, `details`, and `notes`. It is not written to `RESPONSES`.
+- `DOG DATA` always writes empty `Reported Health Concerns`, `Previous Injuries or Surgeries`, and `Video Link`. `Video ID` is the first video on that dog entry.
+- `CONSENT` writes `accepted` in `Submission Authorization` and copies `submissions.default_usage_permission_status` into all five permission columns. It does not store the consent wording and it does not read the form's separate permission answers.
+- The worker's `SUBMISSIONS` upsert puts the folder id in `Drive references` and does not list individual file ids. Those ids are on the inventory tabs.
+- `OWNER DATA` uses the submission public id in `Owner ID`. There is no separate owner id.
+
+Sheets synchronization against a live spreadsheet remains **BLOCKED**. There is no dedicated test workbook id.
+
+Test workbook procedure. Do not use `Data - PETLENS FORM`.
+
+1. Signed in as `petlens.app@gmail.com`, create a new spreadsheet. Do not replace or clear the operational file.
+2. Add `OWNER DATA`, `DOG DATA`, and `CONSENT` with the headers above if those tabs should be updated. A missing tab is skipped. A different header stops the sync.
+3. `SUBMISSIONS`, the five inventory tabs, and `BATCH SUBMISSIONS` may be omitted. The sync creates a missing one and then writes the header above.
+4. Do not add the operational `RESPONSES` tab to this file. The portal will not write it, and it must not be the live form export.
+5. Put that new spreadsheet id in `GOOGLE_SHEET_ID` for the test process only. Leave the operational id on the production host.
+6. Run the worker only in that test process. Confirm the sheet title is not `Data - PETLENS FORM` before the first sync.
+
+Until step 5 is done, creating rows, updating rows, duplicate-sync checks, API-failure retry, and worker restart of `sheets.sync` stay **NOT TESTED**.
+
+## 15. Completion Drive tests
+
+Synthetic submission `PL-2026-8802` was created under the existing `01 - Incoming Videos` after the parent check above. `PL-2026-0001`, `PL-2026-8800`, and `PL-2026-8801` were not selected. Nothing was deleted.
+
+| Case | Result |
+| --- | --- |
+| Interrupted upload of `retry.mp4` | **PASS.** The first upload PUT was forced to fail. The application stored one file, `VID-000001__retry.mp4`, 16 bytes. `review_status` is `incoming` |
+| Approve `approve-me.mp4` and run the worker | **PASS.** `review_status` is `approved`, `organization_status` is `organized`. The Drive file id in PostgreSQL did not change. The file's parents are now `02 - Approved Videos` then `Petlens Dataset` |
+| Reject `reject-me.mp4` and run the worker | **PASS.** `review_status` is `rejected`, `organization_status` is `organized`. The Drive file id did not change. The file's parents are now `03 - Rejected Videos` then `Petlens Dataset` |
+| Worker jobs | **PASS** for this batch. Two `drive.organize` jobs succeeded. Three `video.probe` jobs failed because the bytes are not a real video, and those jobs were queued again with a delay. No `sheets.sync` job was created |
+| 256 MiB synthetic `large.mp4` (268,435,456 bytes) | **PASS.** Drive size and PostgreSQL `size_bytes` are both 268435456. SHA-256 is stored. The upload took about 24 seconds. The file remains under `PL-2026-8802` |
+| Sheets writes during these calls | **PASS** that none were sent |
+| 1 GiB upload, an institutional batch, and a browser admin session | **NOT TESTED** |
+| Killing the worker process and starting it again | **NOT TESTED.** One `workerOnce` pass was run. Stuck-job recovery was not given a crashed `running` row in this pass |
+| Legal consent | **BLOCKED.** The rows use placeholder consent because `PETLENS_ENV` is not `production`. They are not approved legal consent |
+
+`PL-2026-8800` and `PL-2026-8801` are still in incoming. `PL-2026-8802` is still in incoming and now holds `retry.mp4` and `large.mp4`. `VID-000002__approve-me.mp4` is in `02 - Approved Videos`. `VID-000003__reject-me.mp4` is in `03 - Rejected Videos`. Cleanup was not authorized and was not done.
+
+## 16. Implementation changes in this pass
+
+None. The ownership guard from the earlier commit on this branch is unchanged.
+
 ## 10. Tests that could not be executed
 
 | Test | Why |
 | --- | --- |
-| Any write to Google Sheets | The only spreadsheet id on hand is `Data - PETLENS FORM` |
-| Creating `BATCH SUBMISSIONS` | That would add a tab to the operational workbook |
-| Move into `02 - Approved Videos` or `03 - Rejected Videos` | That would put a synthetic file in the production dataset |
-| Delete or trash the synthetic folders | This phase does not delete files in the live dataset. `PL-2026-8800` and `PL-2026-8801` are still under `01 - Incoming Videos` |
-| Hundreds-of-megabyte or 1 GiB upload | Not sent into the live incoming folder |
-| Interrupted live upload | Would leave a partial session in the live folder |
-| Worker probe, restart, and retry on the live files | Jobs were queued only |
-| Institutional batch of hundreds of files | Not run against live Drive |
-| Browser admin session against this live submission | Not run |
+| Any write to Google Sheets, including `BATCH SUBMISSIONS` | The only spreadsheet id on hand is `Data - PETLENS FORM`. Section 14 |
+| Delete or trash the synthetic folders | Not authorized. `PL-2026-8800`, `PL-2026-8801`, and `PL-2026-8802` remain, and two synthetic files now sit in `02` and `03` |
+| 1 GiB upload and an institutional batch | Not run. A 256 MiB file was uploaded. Section 15 |
+| Killing the worker and starting it again | Not run. One worker pass was run. Section 15 |
+| Browser admin session | Not run |
 
 ## 11. Remaining blockers
 
-1. Put `GOOGLE_DATASET_ROOT_FOLDER_ID`, `GOOGLE_APPROVED_FOLDER_ID`, and `GOOGLE_REJECTED_FOLDER_ID` in the host environment, using the existing `Petlens Dataset`, `02 - Approved Videos`, and `03 - Rejected Videos` folders. Do not create new ones. Until those names are set, the application refuses every upload and every move.
-2. Supply a spreadsheet id that is not `Data - PETLENS FORM` before any sync test. The operational workbook's headers for the portal tabs already match the code, and `BATCH SUBMISSIONS` is missing there.
-3. Approved consent wording and official permission codes are still not installed. Placeholder consent is not production consent.
-4. Remove the synthetic folders `PL-2026-8800` and `PL-2026-8801` from `01 - Incoming Videos` when PetLens wants them gone. This run left them in place.
-5. Pull request #8 is still open and must not be merged. It would conflict with the readiness note already on `main`.
+1. Put `GOOGLE_DATASET_ROOT_FOLDER_ID`, `GOOGLE_APPROVED_FOLDER_ID`, and `GOOGLE_REJECTED_FOLDER_ID` in the web process and the worker, using the existing folders named in section 13. They were verified and used in this test process only. They are not saved in `.env.local`. Until the host has them, a freshly started app refuses every upload and every move.
+2. Supply a spreadsheet id that is not `Data - PETLENS FORM`, using the procedure in section 14, before any sync test.
+3. Approved consent wording and official permission codes are still not installed. Placeholder consent is not production consent. The synthetic reviews in section 15 are not legal approvals.
+4. Synthetic files remain: `PL-2026-8800` and `PL-2026-8801` in incoming; `PL-2026-8802` in incoming with `retry.mp4` and `large.mp4`; `VID-000002__approve-me.mp4` in `02 - Approved Videos`; `VID-000003__reject-me.mp4` in `03 - Rejected Videos`. Cleanup was not done.
+5. Pull request #8 is still open and must not be merged. Pull request #10 was not merged.
 
 ## 12. Verdict
 
 **GOOGLE INTEGRATION PARTIALLY VERIFIED**
 
-Authentication, the existing Drive hierarchy, synthetic upload, duplicate filenames, a multi-chunk file, a zip extraction, and submission-folder isolation were verified against the live PetLens Drive. Sheets synchronization was not run, because the configured spreadsheet is the operational workbook and no authorized test copy was available. Production consent, approval moves, worker execution, and large institutional uploads remain untested or blocked.
+Drive authentication, the existing folder hierarchy, upload, duplicate names, zip extraction, a forced interrupted upload, worker organization into the existing `02` and `03` folders, and a 256 MiB upload were verified. Sheets synchronization was not run. The only spreadsheet id available is the operational workbook, and several portal columns are still blank or unused, including all of `RESPONSES`. Production consent and permission codes are not installed. This is not a production-readiness verdict.
