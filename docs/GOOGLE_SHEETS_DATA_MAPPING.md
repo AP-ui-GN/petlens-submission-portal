@@ -77,17 +77,17 @@ One row per submission that has a `consent_records` row. Primary id: `submission
 | `Owner ID` | Same public id | Yes | Not a separate person id |
 | `Dog ID` | Comma-separated dog public ids on the submission | Optional | No dog entries |
 | `Video ID` | Comma-separated video public ids | Optional | No videos |
-| `Submission Authorization` | The literal `accepted` | Yes | This means a consent record exists. It is not five legal grants |
-| `Research Permission` | `submissions.default_usage_permission_status` | Yes | Usually `not_provided` |
-| `AI Development Permission` | Same status | Yes | Same single status, not a separate decision |
-| `AI Training Permission` | Same status | Yes | Same |
-| `Testing Permission` | Same status | Yes | Same |
-| `Publication Permission` | Same status | Yes | Same |
+| `Submission Authorization` | `consent_versions.version_label` | Yes | The wording version that was recorded. A placeholder label is not an approved grant |
+| `Research Permission` | None until a distinct code exists | — | Blank. Not a copy of the general status |
+| `AI Development Permission` | None | — | Blank |
+| `AI Training Permission` | None | — | Blank |
+| `Testing Permission` | None | — | Blank |
+| `Publication Permission` | None | — | Blank |
 | `Consent Date` | `consent_records.accepted_at` | Yes | — |
 
-The consent version id, version label, and body hash are not on this tab. They are on `consent_records` and `consent_versions`. Per-video `usage_permission_code` is not on this tab. It is on `videos`.
+The version label is the `Submission Authorization` cell. The body hash stays in PostgreSQL. Per-video `usage_permission_code` stays on `videos`.
 
-Copying one status into five columns does not mean the researcher answered five questions. Those columns match the observed workbook. They must not be described as independent grants until PetLens defines a code for each one.
+The five permission columns are blank on purpose. The database has one optional default status and an optional per-video code. Writing that one status into five columns claimed five answers the portal does not have. Blank is not a denial and not a grant.
 
 ## RESPONSES
 

@@ -150,19 +150,21 @@ async function dogRows() {
   ]);
 }
 
+/** The five permission columns stay blank. One general status is not five grants. */
 async function consentRows() {
   const rows = await getPool().query<{
     public_id: string;
     accepted_at: Date;
     dog_ids: string | null;
     video_ids: string | null;
-    permission_status: string;
+    version_label: string;
   }>(
-    `SELECT s.public_id, records.accepted_at, s.default_usage_permission_status AS permission_status,
+    `SELECT s.public_id, records.accepted_at, versions.version_label,
             (SELECT string_agg(dogs.public_id, ', ' ORDER BY entries.id) FROM dog_entries entries JOIN dogs ON dogs.id = entries.dog_id WHERE entries.submission_id = s.id) AS dog_ids,
             (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL) AS video_ids
      FROM submissions s
      JOIN consent_records records ON records.submission_id = s.id
+     JOIN consent_versions versions ON versions.id = records.consent_version_id
      ORDER BY s.id`,
   );
   return rows.rows.map((row) => [
@@ -170,12 +172,12 @@ async function consentRows() {
     row.public_id,
     row.dog_ids ?? "",
     row.video_ids ?? "",
-    "accepted",
-    row.permission_status,
-    row.permission_status,
-    row.permission_status,
-    row.permission_status,
-    row.permission_status,
+    row.version_label,
+    "",
+    "",
+    "",
+    "",
+    "",
     row.accepted_at.toISOString(),
   ]);
 }
