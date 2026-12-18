@@ -1,6 +1,6 @@
 # PetLens data architecture
 
-Prepared: 17 Dec 2026, about 9:25 PM America/New_York. Branch `cursor/research-data-architecture-e680`, based on pull request #10 at `402c435`. Pull request #10 is not merged. `main` is still `56aab9a769f3881c27f68290c89905ba7d44aaa0`. Pull request #8 is open and was not merged.
+Prepared: 17 Dec 2026, about 9:25 PM America/New_York, on `cursor/research-data-architecture-e680`. That draft was written while pull request #10 was still open at `402c435` and `main` was `56aab9a769f3881c27f68290c89905ba7d44aaa0`. Pull request #10 is now merged. Current `main` is `c0cdba8a2aacaebe27e18c562876fa5461e00638`. Pull request #8 remains open and conflicting and is not merged.
 
 PostgreSQL is the authority. Drive stores bytes. Sheets mirrors a subset after PostgreSQL commits. A Sheets failure records `sheet_sync_state` and leaves the submission finalized.
 
@@ -63,7 +63,11 @@ Upload bytes sit in `upload_chunks` until the file or the archive extraction fin
 
 ## Sheet sync state
 
-`sheet_sync_state` is keyed by entity type, entity id, and tab. Status is `pending`, `syncing`, `synced`, or `failed`. Finalize writes the submission row's state. A review bumps the video inventory desired version to `pending`. The admin submission detail reads tab, status, last error, and last synced time for the submission entity. It does not show a separate in-progress state beyond those four values. There is no administrator button that requeues a failed sheet job. `requeueFailedJob` exists in `src/server/jobs/queue.ts` and is not wired to the admin UI.
+`sheet_sync_state` is keyed by entity type, entity id, and tab. Status is `pending`, `syncing`, `synced`, or `failed`. Finalize writes the submission row's state. A review bumps the video inventory desired version to `pending`. The admin submission detail reads tab, status, last error, and last synced time for the submission entity. It does not show a separate in-progress state beyond those four values.
+
+An owner, admin, or reviewer on that page also sees up to 20 jobs whose status is `failed`, newest first. The query is not limited to the submission on screen. Each row has a Retry job button. The button posts the job id to `/api/admin/jobs`. That route checks the request origin, the admin session, the `review` permission, and the CSRF token, then calls `requeueFailedJob` and records a `job.retry` audit event. `requeueFailedJob` updates that row only when its status is `failed`: it sets the status to `queued`, sets `run_after` to now, and clears `locked_at` and `last_error`. It does not reset `attempts`. A failed `sheets.sync` job is included. A `dataset_user` does not see the button.
+
+The worker still retries a throwing job with backoff until `max_attempts`, and only then marks it `failed`. The button applies after that. The button and `requeueFailedJob` are implemented. They have not been used to recover a live Google Sheets write. No test spreadsheet id is configured, and `Data - PETLENS FORM` was not written for this check. Queuing a job again is not evidence that Sheets synchronization works.
 
 ## Not in the schema
 

@@ -58,15 +58,18 @@ The worker claims queued jobs with `FOR UPDATE SKIP LOCKED`, then runs `upload.e
 
 ## What admins can see
 
-The submission detail reads `sheet_sync_state` for that submission: tab, status (`pending`, `syncing`, `synced`, `failed`), last error, and last synced time. Video rows show review status, organization status, and technical probe status. There is no admin control that calls `requeueFailedJob`. A failed sheet job retries on its own until it is permanently failed.
+The submission detail reads `sheet_sync_state` for that submission: tab, status (`pending`, `syncing`, `synced`, `failed`), last error, and last synced time. Video rows show review status, organization status, and technical probe status. An owner, admin, or reviewer also sees up to 20 failed jobs, newest first, and a Retry job button on each row. The list is every failed job, not only jobs for the submission on screen. The button posts the job id to `/api/admin/jobs`. That route calls `requeueFailedJob`, which queues the job again only when its status is `failed`, including a failed `sheets.sync` job. It clears `locked_at` and `last_error` and does not reset `attempts`. A `dataset_user` does not see the button.
+
+Before a job is marked `failed`, the worker already retries it with backoff until `max_attempts`. The button is the control after that. The button and `requeueFailedJob` are implemented. They have not been shown to recover a live Google Sheets write. Live sheet create, update, and retry remain untested until a spreadsheet other than `Data - PETLENS FORM` is configured. A queued retry is not a completed Sheets sync.
 
 ## Retry
 
 - The same idempotency key returns the existing submission.
 - The same client file key and the same bytes do not upload a second Drive file.
 - The same key with different bytes is refused.
-- Sheet upserts match column A. A second sync updates the row.
+- Sheet upserts match column A. A second sync updates the row. That behavior is implemented in the writer. It has not been run against a live test spreadsheet.
 - A second organize call sees `organized` and does not move the file again.
+- A failed job, including `sheets.sync`, can be queued again with the admin Retry job button. That queues the database job. It is not proof of a live Sheets recovery.
 
 ## Backup
 

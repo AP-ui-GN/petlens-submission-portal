@@ -191,3 +191,5 @@ The operational workbook does not have this tab. A sync would create it. That sy
 `sheets.sync` calls `syncInventoryTabs`, which writes the inventory tabs, upserts `SUBMISSIONS`, then calls `syncObservedWorkbook` for `OWNER DATA`, `DOG DATA`, `CONSENT`, and `BATCH SUBMISSIONS`. A header mismatch throws. The submission stays finalized. `sheet_sync_state.status` becomes `failed` and the job retries until `max_attempts`.
 
 Rate-limit and HTTP 500 responses are retried inside `googleJson` up to two extra attempts. A permanent header mismatch is not retried into a different spreadsheet.
+
+After `max_attempts`, the job status is `failed`. An owner, admin, or reviewer can queue that job again from the Retry job button on the admin submission page. The button posts to `/api/admin/jobs`, which calls `requeueFailedJob`. That control is implemented, including for `sheets.sync`. It has not been used in a live Sheets test. `consentRows()` still writes the literal `accepted` and copies `default_usage_permission_status` into all five permission columns. Those five cells are one status, not five decisions. The consent guard that leaves them blank is not on this branch.
