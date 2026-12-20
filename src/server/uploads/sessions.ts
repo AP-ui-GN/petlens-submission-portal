@@ -152,12 +152,13 @@ export async function reserveUpload(input: {
   const kind = input.category === "archive" ? "archive" : input.category === "document" ? "document" : "video";
   await purgeExpiredSessions(input.now);
   return withTransaction(async (client) => {
-    const submission = await client.query<{ id: string; reserved_bytes: string; stored_bytes: string }>(
-      "SELECT id, reserved_bytes, stored_bytes FROM submissions WHERE public_id = $1 FOR UPDATE",
+    const submission = await client.query<{ id: string; reserved_bytes: string; stored_bytes: string; intake_status: string }>(
+      "SELECT id, reserved_bytes, stored_bytes, intake_status FROM submissions WHERE public_id = $1 FOR UPDATE",
       [input.submissionId],
     );
     const row = submission.rows[0];
     if (!row) throw new Error("The submission id is missing.");
+    if (row.intake_status === "finalized") throw new Error("This submission is finalized. Nothing was changed.");
     const existing = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.submission_id = $1 AND u.client_file_key = $2`, [
       row.id,
       clientFileKey,
@@ -233,10 +234,13 @@ export async function reserveUpload(input: {
        RETURNING id`,
       [row.id, clientFileKey, kind, storageObjectId, input.size, expires.toISOString(), input.name, input.relativePath, input.mimeType, storedName],
     );
-    await client.query("UPDATE submissions SET reserved_bytes = reserved_bytes + $2, intake_status = 'uploading' WHERE id = $1", [
-      row.id,
-      input.size,
-    ]);
+    await client.query(
+      `UPDATE submissions
+       SET reserved_bytes = reserved_bytes + $2,
+           intake_status = CASE WHEN intake_status = 'finalized' THEN intake_status ELSE 'uploading' END
+       WHERE id = $1 AND intake_status <> 'finalized'`,
+      [row.id, input.size],
+    );
     if (storageObjectId) await attachContainer(client, storageObjectId, row.id, kind);
     const loaded = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.id = $1`, [inserted.rows[0]?.id]);
     const session = loaded.rows[0];
@@ -261,6 +265,17 @@ export async function clearDriveSession(id: string) {
 
 export async function recordChunk(id: string, uploadedBytes: number, fileId?: string, sha256?: Buffer) {
   await withTransaction(async (client) => {
+    const owner = await client.query<{ intake_status: string }>(
+      `SELECT s.intake_status
+       FROM upload_sessions u
+       JOIN submissions s ON s.id = u.submission_id
+       WHERE u.id = $1
+       FOR UPDATE OF s`,
+      [id],
+    );
+    if (owner.rows[0]?.intake_status === "finalized") {
+      throw new Error("This submission is finalized. Nothing was changed.");
+    }
     if (!fileId) {
       await client.query(
         "UPDATE upload_sessions SET uploaded_bytes = $2, status = 'uploading', last_error = NULL, updated_at = now() WHERE id = $1 AND status <> 'completed'",

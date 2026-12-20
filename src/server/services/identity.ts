@@ -20,8 +20,12 @@ export type DogPlan = {
   files?: string[];
 };
 
-export async function applyDogPlan(submissionInternalId: number, dogs: DogPlan[]) {
-  return withTransaction(async (client) => {
+export async function applyDogPlan(submissionInternalId: number, dogs: DogPlan[], client?: PoolClient) {
+  if (client) return applyDogPlanOn(client, submissionInternalId, dogs);
+  return withTransaction((tx) => applyDogPlanOn(tx, submissionInternalId, dogs));
+}
+
+async function applyDogPlanOn(client: PoolClient, submissionInternalId: number, dogs: DogPlan[]) {
     for (const dog of dogs) {
       if (!isUuid(dog.clientRef)) continue;
       const entryId = await upsertDogEntry(client, submissionInternalId, dog);
@@ -34,7 +38,6 @@ export async function applyDogPlan(submissionInternalId: number, dogs: DogPlan[]
         );
       }
     }
-  });
 }
 
 async function upsertDogEntry(client: PoolClient, submissionId: number, dog: DogPlan) {
@@ -42,7 +45,31 @@ async function upsertDogEntry(client: PoolClient, submissionId: number, dog: Dog
     "SELECT id FROM dog_entries WHERE submission_id = $1 AND client_ref = $2",
     [submissionId, dog.clientRef],
   );
-  if (existing.rows[0]) return Number(existing.rows[0].id);
+  if (existing.rows[0]) {
+    const breedStatus = dog.breedReportedStatus ?? (dog.breedReported ? "provided" : "not_provided");
+    const ageStatus = dog.ageMonthsStatus ?? (dog.ageMonths != null ? "provided" : "not_provided");
+    const weightStatus = dog.weightKgStatus ?? (dog.weightKg != null ? "provided" : "not_provided");
+    await client.query(
+      `UPDATE dog_entries SET
+         researcher_label = $2, breed_reported = $3, breed_reported_status = $4,
+         age_months = $5, age_months_status = $6, weight_kg = $7, weight_kg_status = $8,
+         claimed_dog_public_id = COALESCE($9, claimed_dog_public_id), notes = COALESCE($10, notes), updated_at = now()
+       WHERE id = $1`,
+      [
+        existing.rows[0].id,
+        dog.label ?? null,
+        breedStatus === "provided" ? dog.breedReported : null,
+        breedStatus,
+        ageStatus === "provided" ? dog.ageMonths : null,
+        ageStatus,
+        weightStatus === "provided" ? dog.weightKg : null,
+        weightStatus,
+        dog.claimedDogPublicId ?? null,
+        dog.notes ?? null,
+      ],
+    );
+    return Number(existing.rows[0].id);
+  }
   const created = await client.query<{ id: string }>(
     `INSERT INTO dogs (confirmed_breed) VALUES (NULL) RETURNING id`,
   );
@@ -154,6 +181,47 @@ export async function effectivePermission(videoId: number) {
   return { code: row?.code ?? null, allowsDatasetAccess: row?.allows === true };
 }
 
+export async function updateDocumentMetadata(
+  submissionId: number,
+  clientFileKey: string,
+  fields: { categoryCode?: string | null; description?: string | null },
+) {
+  const submission = await getPool().query<{ intake_status: string }>(
+    "SELECT intake_status FROM submissions WHERE id = $1",
+    [submissionId],
+  );
+  if (submission.rows[0]?.intake_status === "finalized") {
+    throw new Error("This submission is finalized. Nothing was changed.");
+  }
+  await getPool().query(
+    `UPDATE documents
+     SET category_code = $3, description = $4, updated_at = now()
+     WHERE submission_id = $1 AND client_file_key = $2
+       AND EXISTS (SELECT 1 FROM submissions s WHERE s.id = $1 AND s.intake_status <> 'finalized')`,
+    [submissionId, clientFileKey, fields.categoryCode ?? null, fields.description ?? null],
+  );
+}
+
+export async function softDeleteRecord(input: { kind: "video" | "document"; publicId: string; adminId: number }) {
+  return withTransaction(async (client) => {
+    const table = input.kind === "video" ? "videos" : "documents";
+    const row = await client.query<{ id: string; submission_id: string }>(
+      `UPDATE ${table} SET deleted_at = COALESCE(deleted_at, now()), updated_at = now()
+       WHERE public_id = $1
+       RETURNING id::text, submission_id::text`,
+      [input.publicId],
+    );
+    if (!row.rows[0]) throw new Error("The record does not exist.");
+    await client.query(
+      `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, after)
+       VALUES ('admin', $1, $2, $3, $4, $5::jsonb)`,
+      [String(input.adminId), `${input.kind}.soft_delete`, input.kind, input.publicId, JSON.stringify({ deleted: true })],
+    );
+    await enqueueSheetSyncIfFinalized(Number(row.rows[0].submission_id), client);
+    return { publicId: input.publicId };
+  });
+}
+
 export async function updateVideoMetadata(
   submissionId: number,
   clientFileKey: string,
@@ -176,6 +244,13 @@ export async function updateVideoMetadata(
   const gaitStatus = fields.gaitTypeStatus ?? "not_provided";
   const angleStatus = fields.cameraAngleStatus ?? "not_provided";
   const slowStatus = fields.isSlowMotionStatus ?? "not_provided";
+  const submission = await getPool().query<{ intake_status: string }>(
+    "SELECT intake_status FROM submissions WHERE id = $1",
+    [submissionId],
+  );
+  if (submission.rows[0]?.intake_status === "finalized") {
+    throw new Error("This submission is finalized. Nothing was changed.");
+  }
   await getPool().query(
     `UPDATE videos SET
        recorded_on = $3, recorded_on_status = $4,
@@ -184,7 +259,8 @@ export async function updateVideoMetadata(
        camera_angle_code = $9, camera_angle_status = $10,
        is_slow_motion = $11, is_slow_motion_status = $12,
        notes = COALESCE($13, notes), updated_at = now()
-     WHERE submission_id = $1 AND client_file_key = $2`,
+     WHERE submission_id = $1 AND client_file_key = $2
+       AND EXISTS (SELECT 1 FROM submissions s WHERE s.id = $1 AND s.intake_status <> 'finalized')`,
     [
       submissionId,
       clientFileKey,

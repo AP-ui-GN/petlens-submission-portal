@@ -148,6 +148,8 @@ async function insertSubmission(
   return { submissionId: submission.public_id, internalId: Number(submission.id), uploadToken: issued.token, alreadyExisted: false };
 }
 
+export const FINALIZED_MUTATION_MESSAGE = "This submission is finalized. Nothing was changed.";
+
 export async function authorizeSubmission(publicId: string, uploadToken: string) {
   if (!isSubmissionPublicId(publicId) || !uploadToken) return null;
   const result = await getPool().query<{ id: string; access_token_hash: Buffer; intake_status: string }>(
@@ -157,6 +159,15 @@ export async function authorizeSubmission(publicId: string, uploadToken: string)
   const row = result.rows[0];
   if (!row || !tokenMatches(row.access_token_hash, uploadToken)) return null;
   return { id: Number(row.id), intakeStatus: row.intake_status };
+}
+
+export async function authorizeMutableSubmission(publicId: string, uploadToken: string) {
+  const access = await authorizeSubmission(publicId, uploadToken);
+  if (!access) return null;
+  if (access.intakeStatus === "finalized") {
+    throw new SubmissionNotSaved(FINALIZED_MUTATION_MESSAGE);
+  }
+  return access;
 }
 
 export async function rememberContainers(
@@ -221,7 +232,6 @@ export async function finalizePortalSubmission(input: {
 }) {
   const access = await authorizeSubmission(input.submissionId, input.uploadToken);
   if (!access) throw new SubmissionNotSaved("The submission id is missing. Nothing was saved.");
-  if (input.dogs) await applyDogPlan(access.id, input.dogs);
   const existing = await getPool().query<{ intake_status: string; is_partial: boolean }>(
     "SELECT intake_status, is_partial FROM submissions WHERE id = $1",
     [access.id],
@@ -268,6 +278,7 @@ export async function finalizePortalSubmission(input: {
       [access.id],
     );
     if (locked.rows[0]?.intake_status === "finalized") return;
+    if (input.dogs) await applyDogPlan(access.id, input.dogs, client);
     await recordUnprovidedPermissions(access.id, client);
     await client.query(
       `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
@@ -275,6 +286,11 @@ export async function finalizePortalSubmission(input: {
     );
     await markSubmissionSyncPending(access.id, client);
     await enqueueSheetSync(input.submissionId, client);
+    await client.query(
+      `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, after)
+       VALUES ('researcher', $1, 'submission.finalize', 'submission', $2, $3::jsonb)`,
+      [input.submissionId, input.submissionId, JSON.stringify({ partial })],
+    );
   });
   return { submissionId: input.submissionId, partial, syncPending: true, alreadyFinalized: false, ...receipt };
 }

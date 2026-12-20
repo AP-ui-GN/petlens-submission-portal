@@ -24,6 +24,7 @@ export async function resetDatabase() {
       submissions, organizations, researchers, audit_events, id_counters
     RESTART IDENTITY CASCADE
   `);
+  await getMigratePool().query("DELETE FROM usage_permission_types WHERE code !~* '^(placeholder|example)'");
 }
 
 export async function consentProof() {

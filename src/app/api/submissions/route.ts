@@ -11,8 +11,8 @@ import { enforceRateLimit } from "@/server/rate-limit";
 import { captchaAllows } from "@/server/security/captcha";
 import { productionIntakeBlock } from "@/server/services/consent";
 import { createResearchSubmission, finalizePortalSubmission, prepareDriveTree } from "@/server/services/submissions";
-import { updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
-import { authorizeSubmission } from "@/server/services/submissions";
+import { updateDocumentMetadata, updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
+import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
 import { uploadOneFile } from "@/server/submissions";
 
 export const dynamic = "force-dynamic";
@@ -111,10 +111,17 @@ async function handleJson(request: Request) {
       if (!isSubmissionPublicId(submissionId)) {
         return NextResponse.json(failure("The submission id is missing. Nothing was saved."), { status: 400 });
       }
-      const access = await authorizeSubmission(submissionId, uploadToken);
+      const access = intent === "finalize"
+        ? await authorizeSubmission(submissionId, uploadToken)
+        : await authorizeMutableSubmission(submissionId, uploadToken).catch((error: unknown) => {
+            if (error instanceof SubmissionNotSaved && error.message === FINALIZED_MUTATION_MESSAGE) return "finalized" as const;
+            throw error;
+          });
+      if (access === "finalized") return NextResponse.json(failure(FINALIZED_MUTATION_MESSAGE), { status: 409 });
       if (!access) return NextResponse.json(failure("The submission id is missing. Nothing was saved."), { status: 403 });
       const dogs = Array.isArray(body.dogs) ? (body.dogs as DogPlan[]) : undefined;
       const videos = Array.isArray(body.videos) ? body.videos : [];
+      const documents = Array.isArray(body.documents) ? body.documents : [];
       for (const video of videos) {
         if (!video || typeof video !== "object") continue;
         const item = video as Record<string, unknown>;
@@ -130,6 +137,15 @@ async function handleJson(request: Request) {
           cameraAngleStatus: statusSchema.safeParse(item.cameraAngleStatus).data as FieldStatus | undefined,
           isSlowMotion: typeof item.isSlowMotion === "boolean" ? item.isSlowMotion : null,
           isSlowMotionStatus: statusSchema.safeParse(item.isSlowMotionStatus).data as FieldStatus | undefined,
+        });
+      }
+      for (const document of documents) {
+        if (!document || typeof document !== "object") continue;
+        const item = document as Record<string, unknown>;
+        if (typeof item.clientFileKey !== "string") continue;
+        await updateDocumentMetadata(access.id, item.clientFileKey, {
+          categoryCode: typeof item.categoryCode === "string" && item.categoryCode.trim() ? item.categoryCode : null,
+          description: typeof item.description === "string" ? item.description : null,
         });
       }
       if (intent === "metadata") return NextResponse.json({ ok: true, saved: false, connected: true, submissionId });
@@ -160,7 +176,7 @@ async function handleJson(request: Request) {
     }
   } catch (error) {
     const message = error instanceof SubmissionNotSaved ? error.message : "The submission was not saved.";
-    const status = message.startsWith("Consent") || message.startsWith("Usage permissions") ? 400 : 502;
+    const status = message === FINALIZED_MUTATION_MESSAGE ? 409 : message.startsWith("Consent") || message.startsWith("Usage permissions") ? 400 : 502;
     return NextResponse.json(failure(message), { status });
   }
   return NextResponse.json(failure("The submission could not be read. Nothing was saved."), { status: 400 });

@@ -67,6 +67,9 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [permissionsConfigured, setPermissionsConfigured] = useState(false);
   const [dogs, setDogs] = useState<DogDraft[]>([]);
   const [fileDogs, setFileDogs] = useState<Record<string, string>>({});
+  const [videoMeta, setVideoMeta] = useState<Record<string, VideoMeta>>({});
+  const [documentMeta, setDocumentMeta] = useState<Record<string, DocumentMeta>>({});
+  const [catalog, setCatalog] = useState<Catalog>({ surfaces: [], cameraAngles: [], gaitTypes: [], documentCategories: [] });
   const [pending, setPending] = useState(false);
   const submissionRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
@@ -78,6 +81,10 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     if (saved && isSubmissionPublicId(saved)) submissionRef.current = saved;
     tokenRef.current = sessionStorage.getItem("petlens-upload-token");
     idempotencyRef.current = sessionStorage.getItem("petlens-idempotency-key");
+    void fetch("/api/research-catalog")
+      .then((response) => response.json())
+      .then((body: Catalog) => setCatalog(body))
+      .catch(() => undefined);
   }, []);
 
   function nextKey(name: string) {
@@ -291,17 +298,35 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     const dogPlans = dogs.map((dog) => ({
       clientRef: dog.clientRef,
       label: dog.label,
-      breedReported: dog.breed || null,
-      breedReportedStatus: dog.breed ? "provided" : "not_provided",
+      breedReported: dog.breedStatus === "provided" ? dog.breed || null : null,
+      breedReportedStatus: dog.breedStatus,
+      ageMonths: dog.ageStatus === "provided" && dog.ageMonths ? Number(dog.ageMonths) : null,
+      ageMonthsStatus: dog.ageStatus,
+      weightKg: dog.weightStatus === "provided" && dog.weightKg ? Number(dog.weightKg) : null,
+      weightKgStatus: dog.weightStatus,
       claimedDogPublicId: dog.claimedDogPublicId || null,
       files: Object.entries(fileDogs)
         .filter(([, dogRef]) => dogRef === dog.clientRef)
         .map(([clientFileKey]) => clientFileKey),
     }));
+    const videoPlans = videos.map((video) => ({ clientFileKey: video.clientFileKey, ...(videoMeta[video.clientFileKey] ?? emptyVideoMeta()) }));
+    const documentPlans = documents.map((document) => ({
+      clientFileKey: document.clientFileKey,
+      categoryCode: documentMeta[document.clientFileKey]?.categoryCode || null,
+      description: documentMeta[document.clientFileKey]?.description || null,
+    }));
     const response = await fetch("/api/submissions", {
       method: "POST",
       headers: { "content-type": "application/json", "x-petlens-upload-token": tokenRef.current ?? "" },
-      body: JSON.stringify({ intent: "finalize", submissionId, failedCount, record: { ...researcher, notes }, dogs: dogPlans }),
+      body: JSON.stringify({
+        intent: "finalize",
+        submissionId,
+        failedCount,
+        record: { ...researcher, notes },
+        dogs: dogPlans,
+        videos: videoPlans,
+        documents: documentPlans,
+      }),
     });
     const result = (await response.json()) as SubmitResponse;
     if (!isSavedSubmission(result)) {
@@ -480,6 +505,15 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                   Videos
                 </h3>
                 <FileQueue files={videos} empty="No videos selected." onRetry={(key) => void retryFile(key)} />
+                {videos.map((video) => (
+                  <VideoFields
+                    key={video.clientFileKey}
+                    name={video.name}
+                    value={videoMeta[video.clientFileKey] ?? emptyVideoMeta()}
+                    catalog={catalog}
+                    onChange={(next) => setVideoMeta((current) => ({ ...current, [video.clientFileKey]: next }))}
+                  />
+                ))}
               </div>
               <div className="space-y-3 border-t border-line px-4 py-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-navy">
@@ -487,6 +521,37 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                   Documents
                 </h3>
                 <FileQueue files={documents} empty="No documents selected." onRetry={(key) => void retryFile(key)} />
+                {documents.map((document) => (
+                  <div key={document.clientFileKey} className="grid gap-2 border border-line p-3 text-sm">
+                    <p className="truncate">{document.name}</p>
+                    <select
+                      className="border border-line bg-white px-2 py-1"
+                      value={documentMeta[document.clientFileKey]?.categoryCode ?? ""}
+                      onChange={(event) =>
+                        setDocumentMeta((current) => ({
+                          ...current,
+                          [document.clientFileKey]: { categoryCode: event.target.value, description: current[document.clientFileKey]?.description ?? "" },
+                        }))
+                      }
+                    >
+                      <option value="">Category not provided</option>
+                      {catalog.documentCategories.map((item) => (
+                        <option key={item.code} value={item.code}>{item.label}</option>
+                      ))}
+                    </select>
+                    <input
+                      className="border border-line px-2 py-1"
+                      placeholder="Description, if provided"
+                      value={documentMeta[document.clientFileKey]?.description ?? ""}
+                      onChange={(event) =>
+                        setDocumentMeta((current) => ({
+                          ...current,
+                          [document.clientFileKey]: { categoryCode: current[document.clientFileKey]?.categoryCode ?? "", description: event.target.value },
+                        }))
+                      }
+                    />
+                  </div>
+                ))}
               </div>
               {rejected.length > 0 ? (
                 <div className="border-t border-line px-4 py-4">
@@ -977,5 +1042,132 @@ function SummaryItem({ label, value }: { label: string; value: string }) {
       <dt className="text-muted">{label}</dt>
       <dd className="mt-1 break-all text-navy">{value}</dd>
     </div>
+  );
+}
+
+type FieldStatus = "provided" | "unknown" | "not_provided" | "not_applicable";
+type Catalog = {
+  surfaces: Array<{ code: string; label: string }>;
+  cameraAngles: Array<{ code: string; label: string }>;
+  gaitTypes: Array<{ code: string; label: string }>;
+  documentCategories: Array<{ code: string; label: string }>;
+};
+type VideoMeta = {
+  recordedOn: string | null;
+  recordedOnStatus: FieldStatus;
+  surfaceCode: string | null;
+  surfaceStatus: FieldStatus;
+  cameraAngleCode: string | null;
+  cameraAngleStatus: FieldStatus;
+  gaitTypeCode: string | null;
+  gaitTypeStatus: FieldStatus;
+  isSlowMotion: boolean | null;
+  isSlowMotionStatus: FieldStatus;
+};
+type DocumentMeta = { categoryCode: string; description: string };
+
+function emptyVideoMeta(): VideoMeta {
+  return {
+    recordedOn: null,
+    recordedOnStatus: "not_provided",
+    surfaceCode: null,
+    surfaceStatus: "not_provided",
+    cameraAngleCode: null,
+    cameraAngleStatus: "not_provided",
+    gaitTypeCode: null,
+    gaitTypeStatus: "not_provided",
+    isSlowMotion: null,
+    isSlowMotionStatus: "not_provided",
+  };
+}
+
+function VideoFields({
+  name,
+  value,
+  catalog,
+  onChange,
+}: {
+  name: string;
+  value: VideoMeta;
+  catalog: Catalog;
+  onChange: (value: VideoMeta) => void;
+}) {
+  return (
+    <div className="grid gap-2 border border-line p-3 text-sm">
+      <p className="truncate font-medium text-navy">{name}</p>
+      <label className="grid gap-1">
+        Recording date
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.recordedOnStatus}
+          onChange={(event) => onChange({ ...value, recordedOnStatus: event.target.value as FieldStatus, recordedOn: event.target.value === "provided" ? value.recordedOn : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.recordedOnStatus === "provided" ? (
+          <input className="border border-line px-2 py-1" type="date" value={value.recordedOn ?? ""} onChange={(event) => onChange({ ...value, recordedOn: event.target.value || null })} />
+        ) : null}
+      </label>
+      <CodeField label="Surface" status={value.surfaceStatus} code={value.surfaceCode} options={catalog.surfaces} onChange={(surfaceStatus, surfaceCode) => onChange({ ...value, surfaceStatus, surfaceCode })} />
+      <CodeField label="Camera angle" status={value.cameraAngleStatus} code={value.cameraAngleCode} options={catalog.cameraAngles} onChange={(cameraAngleStatus, cameraAngleCode) => onChange({ ...value, cameraAngleStatus, cameraAngleCode })} />
+      <CodeField label="Gait type" status={value.gaitTypeStatus} code={value.gaitTypeCode} options={catalog.gaitTypes} onChange={(gaitTypeStatus, gaitTypeCode) => onChange({ ...value, gaitTypeStatus, gaitTypeCode })} />
+      <label className="grid gap-1">
+        Slow motion
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.isSlowMotionStatus}
+          onChange={(event) => onChange({ ...value, isSlowMotionStatus: event.target.value as FieldStatus, isSlowMotion: event.target.value === "provided" ? value.isSlowMotion : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.isSlowMotionStatus === "provided" ? (
+          <select className="border border-line bg-white px-2 py-1" value={value.isSlowMotion == null ? "" : value.isSlowMotion ? "yes" : "no"} onChange={(event) => onChange({ ...value, isSlowMotion: event.target.value === "" ? null : event.target.value === "yes" })}>
+            <option value="">Choose</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        ) : null}
+      </label>
+    </div>
+  );
+}
+
+function CodeField({
+  label,
+  status,
+  code,
+  options,
+  onChange,
+}: {
+  label: string;
+  status: FieldStatus;
+  code: string | null;
+  options: Array<{ code: string; label: string }>;
+  onChange: (status: FieldStatus, code: string | null) => void;
+}) {
+  return (
+    <label className="grid gap-1">
+      {label}
+      <select className="border border-line bg-white px-2 py-1" value={status} onChange={(event) => onChange(event.target.value as FieldStatus, event.target.value === "provided" ? code : null)}>
+        <option value="not_provided">not provided</option>
+        <option value="unknown">unknown</option>
+        <option value="provided">provided</option>
+        <option value="not_applicable">not applicable</option>
+      </select>
+      {status === "provided" ? (
+        <select className="border border-line bg-white px-2 py-1" value={code ?? ""} onChange={(event) => onChange("provided", event.target.value || null)}>
+          <option value="">Choose</option>
+          {options.map((item) => (
+            <option key={item.code} value={item.code}>{item.label}</option>
+          ))}
+        </select>
+      ) : null}
+    </label>
   );
 }

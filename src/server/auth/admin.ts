@@ -64,6 +64,10 @@ export async function adminFromSession(sessionId: string | undefined) {
   return { userId: Number(row.user_id), role: row.role };
 }
 
+export function isAdministrativeRole(role: AdminRole) {
+  return role === "owner" || role === "admin" || role === "reviewer";
+}
+
 export function roleAllows(role: AdminRole, action: "review" | "link" | "pii" | "download" | "tokens" | "export") {
   const matrix: Record<AdminRole, string[]> = {
     owner: ["review", "link", "pii", "download", "tokens", "export"],

@@ -278,12 +278,13 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
     notes: string;
     created_at: Date;
     intake_status: string;
+    is_partial: boolean;
     videos: string;
     documents: string;
     folder_id: string | null;
   }>(
     `SELECT s.public_id, r.full_name, r.email::text AS email, o.name AS organization, s.field_of_research, s.research_details, s.notes,
-            s.created_at, s.intake_status,
+            s.created_at, s.intake_status, s.is_partial,
             (SELECT COUNT(*) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL)::text AS videos,
             (SELECT COUNT(*) FROM documents d WHERE d.submission_id = s.id AND d.deleted_at IS NULL)::text AS documents,
             (SELECT provider_container_id FROM storage_containers c WHERE c.submission_id = s.id AND c.kind = 'root') AS folder_id
@@ -314,7 +315,7 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
         folderId: row.folder_id ?? "",
         fileIds: [],
         date: new Date(row.created_at).toISOString(),
-        status: "Received",
+        status: row.is_partial ? "Partial" : "Received",
       })),
     ],
     fetchImpl,

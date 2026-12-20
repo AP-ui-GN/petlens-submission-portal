@@ -9,12 +9,15 @@ import { syncInventoryTabs } from "@/server/google/sheets-mirror";
 import { getPool } from "@/server/db/pool";
 import { downloadDriveFile } from "@/server/storage/adapters/google-drive";
 import { purgeExpiredSessions } from "@/server/uploads/sessions";
-import { claimJobs, finishJob, recoverStuckJobs } from "@/server/jobs/queue";
+import { claimJobs, finishJob, JOB_LEASE_RENEW_MS, newLeaseOwner, recoverStuckJobs, renewJobLease } from "@/server/jobs/queue";
 import { log } from "@/server/log";
 
-type Claimed = { id: number; kind: string; payload: Record<string, unknown> };
+type Claimed = { id: number; kind: string; payload: Record<string, unknown>; leaseOwner: string };
 
 export async function runClaimedJob(job: Claimed) {
+  const renew = setInterval(() => {
+    void renewJobLease(job.id, job.leaseOwner);
+  }, JOB_LEASE_RENEW_MS);
   try {
     if (job.kind === "upload.expire") await purgeExpiredSessions();
     else if (job.kind === "sheets.sync") await runSheets(job.payload);
@@ -23,9 +26,11 @@ export async function runClaimedJob(job: Claimed) {
     else if (job.kind === "archive.extract") await requireFinishedExtraction(Number(job.payload.archiveId));
     else if (job.kind === "storage.reconcile" || job.kind === "storage.verify") await reconcile(Number(job.payload.storageObjectId));
     else throw new Error(`Unknown job ${job.kind}`);
-    await finishJob(job.id);
+    await finishJob(job.id, job.leaseOwner);
   } catch (error) {
-    await finishJob(job.id, error instanceof Error ? error.message : "The job failed.");
+    await finishJob(job.id, job.leaseOwner, error instanceof Error ? error.message : "The job failed.");
+  } finally {
+    clearInterval(renew);
   }
 }
 
@@ -136,7 +141,7 @@ async function reconcile(storageObjectId: number) {
 
 export async function workerOnce() {
   await recoverStuckJobs();
-  const jobs = await claimJobs(5);
+  const jobs = await claimJobs(5, newLeaseOwner());
   for (const job of jobs) await runClaimedJob(job);
   return jobs.length;
 }

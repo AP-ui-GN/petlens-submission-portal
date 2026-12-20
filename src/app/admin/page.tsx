@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { adminFromSession, roleAllows } from "@/server/auth/admin";
+import { adminFromSession, isAdministrativeRole, roleAllows } from "@/server/auth/admin";
 import { recordingGaps } from "@/server/services/quality";
 import { getPool } from "@/server/db/pool";
 import { searchSubmissions, submissionDetail } from "@/server/services/admin-queries";
@@ -14,6 +14,16 @@ export default async function AdminPage({
   const params = await searchParams;
   const cookieStore = await cookies();
   const admin = await adminFromSession(cookieStore.get("petlens_admin")?.value);
+  if (admin && !isAdministrativeRole(admin.role)) {
+    return (
+      <main className="mx-auto max-w-xl px-6 py-16">
+        <h1 className="text-2xl font-semibold text-navy">PetLens review</h1>
+        <p className="mt-3 text-sm leading-6 text-muted">
+          This account cannot open submission records. Dataset access uses the authorized dataset API.
+        </p>
+      </main>
+    );
+  }
   if (!admin) {
     const dev = process.env.PETLENS_ADMIN_DEV_LOGIN === "1" && process.env.PETLENS_ENV !== "production";
     return (
@@ -145,6 +155,15 @@ export default async function AdminPage({
               return (
               <li key={String(video.public_id)} className="mt-2">
                 {String(video.public_id)} · {String(video.stored_name ?? video.original_filename ?? "")} · dog {String(video.dog_public_id ?? "none")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")} · technical {String(video.technical_status ?? "not started")}
+                {roleAllows(admin.role, "review") ? (
+                  <form className="mt-1" method="post" action="/api/admin/records">
+                    <input type="hidden" name="csrf" value={csrf} />
+                    <input type="hidden" name="kind" value="video" />
+                    <input type="hidden" name="publicId" value={String(video.public_id)} />
+                    <input type="hidden" name="submission" value={String(detail.submission.public_id)} />
+                    <button className="border border-line px-2 py-1" type="submit">Remove from inventory</button>
+                  </form>
+                ) : null}
                 {gaps.missing.length > 0 ? ` · missing ${gaps.missing.join(", ")}` : ""}
                 {roleAllows(admin.role, "review") ? (
                   <form className="mt-1 flex flex-wrap gap-2" method="post" action="/api/admin/reviews">
@@ -167,7 +186,18 @@ export default async function AdminPage({
           <h3 className="mt-4 font-semibold text-navy">Documents and archives</h3>
           <ul>
             {detail.documents.map((document) => (
-              <li key={String(document.public_id)}>{String(document.public_id)} · {String(document.original_filename ?? "")}</li>
+              <li key={String(document.public_id)}>
+                {String(document.public_id)} · {String(document.original_filename ?? "")}
+                {roleAllows(admin.role, "review") ? (
+                  <form className="mt-1" method="post" action="/api/admin/records">
+                    <input type="hidden" name="csrf" value={csrf} />
+                    <input type="hidden" name="kind" value="document" />
+                    <input type="hidden" name="publicId" value={String(document.public_id)} />
+                    <input type="hidden" name="submission" value={String(detail.submission.public_id)} />
+                    <button className="border border-line px-2 py-1" type="submit">Remove from inventory</button>
+                  </form>
+                ) : null}
+              </li>
             ))}
             {detail.archives.map((archive) => (
               <li key={String(archive.id)}>Archive {String(archive.id)} · {String(archive.original_filename ?? "")} · {String(archive.status)}</li>

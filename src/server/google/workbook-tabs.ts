@@ -157,7 +157,7 @@ async function dogRows() {
   }>(
     `SELECT dogs.public_id AS dog_id, s.public_id AS owner_id, entries.researcher_label AS label,
             entries.breed_reported AS breed, entries.age_months, entries.weight_kg::text,
-            (SELECT v.public_id FROM videos v WHERE v.dog_entry_id = entries.id AND v.deleted_at IS NULL ORDER BY v.id LIMIT 1) AS video_id
+            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.dog_entry_id = entries.id AND v.deleted_at IS NULL) AS video_id
      FROM dog_entries entries
      JOIN dogs ON dogs.id = entries.dog_id
      JOIN submissions s ON s.id = entries.submission_id

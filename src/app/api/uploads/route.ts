@@ -6,7 +6,8 @@ import { readGoogleConfig, connectionCheck } from "@/server/google/config";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
 import { configuredLimit, enforceRateLimit } from "@/server/rate-limit";
-import { authorizeSubmission } from "@/server/services/submissions";
+import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
+import { SubmissionNotSaved } from "@/server/google/errors";
 import { GoogleDriveStorage } from "@/server/storage/adapters/google-drive";
 import { getPool } from "@/server/db/pool";
 import { getUpload, listUploads, publicUpload, reserveUpload } from "@/server/uploads/sessions";
@@ -51,8 +52,13 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, message: "The upload could not be read." }, { status: 400 });
   }
   const uploadToken = request.headers.get("x-petlens-upload-token") ?? "";
-  if (!(await authorizeSubmission(body.submissionId, uploadToken))) {
-    return NextResponse.json({ ok: false, message: "The submission id is missing." }, { status: 403 });
+  try {
+    if (!(await authorizeMutableSubmission(body.submissionId, uploadToken))) {
+      return NextResponse.json({ ok: false, message: "The submission id is missing." }, { status: 403 });
+    }
+  } catch (error) {
+    const message = error instanceof SubmissionNotSaved ? error.message : FINALIZED_MUTATION_MESSAGE;
+    return NextResponse.json({ ok: false, message }, { status: 409 });
   }
   const classified = classifyDatasetFile(body.name, body.size ?? 0);
   if (classified.kind === "rejected") return NextResponse.json({ ok: false, message: classified.reason }, { status: 400 });

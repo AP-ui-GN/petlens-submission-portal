@@ -8,8 +8,17 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const auth = await requireScope(request, "exports:create");
   if (!auth.principal) return auth.response;
-  const includePii = auth.principal.scopes.includes("pii:read");
-  const page = await listVideos({ reviewStatus: auth.principal.role === "dataset_user" ? "approved" : undefined, limit: 500 }, includePii);
+  const datasetUser = auth.principal.role === "dataset_user";
+  const includePii = !datasetUser && auth.principal.scopes.includes("pii:read");
+  const page = await listVideos(
+    {
+      reviewStatus: datasetUser ? "approved" : undefined,
+      datasetOnly: datasetUser,
+      accessUserId: datasetUser ? auth.principal.userId : undefined,
+      limit: 500,
+    },
+    includePii,
+  );
   await getPool().query(
     `INSERT INTO dataset_exports (requested_by, token_id, kind, include_pii, row_count, status, completed_at)
      VALUES ($1, $2, 'csv', $3, $4, 'completed', now())`,

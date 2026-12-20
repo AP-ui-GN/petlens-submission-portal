@@ -35,7 +35,9 @@ export async function enqueueSheetSyncIfFinalized(submissionInternalId: number, 
     "SELECT public_id FROM submissions WHERE id = $1 AND intake_status = 'finalized'",
     [submissionInternalId],
   );
-  if (submission.rows[0]?.public_id) await enqueueSheetSync(submission.rows[0].public_id, db);
+  if (!submission.rows[0]?.public_id) return;
+  await markSubmissionSyncPending(submissionInternalId, db);
+  await enqueueSheetSync(submission.rows[0].public_id, db);
 }
 
 export async function markSubmissionSyncPending(submissionInternalId: number, db: Queryable = getPool()) {

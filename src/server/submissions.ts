@@ -12,7 +12,7 @@ import type { GoogleConfig } from "@/server/google/config";
 import { requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { downloadDriveFile, findSubmissionFolder, sessionDriveUploader } from "@/server/storage/adapters/google-drive";
-import { authorizeSubmission, prepareDriveTree } from "@/server/services/submissions";
+import { authorizeMutableSubmission, prepareDriveTree } from "@/server/services/submissions";
 import { receiveStagedFile } from "@/server/uploads/incoming";
 import { getUpload, markArchiveExtractionFailed, recordChunk, releaseArchiveBytes, reserveUpload } from "@/server/uploads/sessions";
 import { materializeStaged, pushStagedBytes, stageLocalFile } from "@/server/uploads/staging";
@@ -33,7 +33,7 @@ export async function uploadOneFile(input: {
   const fetchImpl = input.fetchImpl ?? fetch;
   const received = await receiveStagedFile(input.request, input.limits.maxFileBytes, async (fields, filename) => {
     const submissionId = fields.submissionId?.trim() ?? "";
-    const access = await authorizeSubmission(submissionId, fields.uploadToken ?? "");
+    const access = await authorizeMutableSubmission(submissionId, fields.uploadToken ?? "");
     if (!isSubmissionPublicId(submissionId) || !access) throw new SubmissionNotSaved("The submission id is missing.");
     if (!isUuid(fields.clientFileKey ?? "")) throw new SubmissionNotSaved("Each file needs its own id. Nothing was saved.");
     const declared = Number(fields.size);
@@ -53,7 +53,7 @@ export async function uploadOneFile(input: {
     return session.id;
   });
   const submissionId = received.fields.submissionId?.trim() ?? "";
-  const access = await authorizeSubmission(submissionId, received.fields.uploadToken ?? "");
+  const access = await authorizeMutableSubmission(submissionId, received.fields.uploadToken ?? "");
   if (!access) throw new SubmissionNotSaved("The submission id is missing. Nothing was saved.");
   if (!input.config) return storeLocally(received, input.limits);
   const token = await requestAccessToken(input.config, fetchImpl);

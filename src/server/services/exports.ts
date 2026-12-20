@@ -23,13 +23,16 @@ export async function listVideos(filter: VideoFilter, includePii: boolean) {
             v.review_status, v.recorded_on, v.recorded_on_status, v.surface_code, v.surface_status,
             v.camera_angle_code, v.camera_angle_status, v.gait_type_code, v.gait_type_status,
             v.is_slow_motion, v.is_slow_motion_status, v.usage_permission_code, v.usage_permission_status,
-            de.breed_reported, r.email, r.full_name
+            de.breed_reported, de.age_months, de.age_months_status, de.weight_kg, de.weight_kg_status,
+            tech.duration_ms, tech.width, tech.height, tech.fps_average, so.provider_object_id,
+            r.email, r.full_name
      FROM videos v
      JOIN submissions s ON s.id = v.submission_id
      JOIN researchers r ON r.id = s.researcher_id
      LEFT JOIN dog_entries de ON de.id = v.dog_entry_id
      LEFT JOIN dogs ON dogs.id = de.dog_id
      LEFT JOIN storage_objects so ON so.id = v.storage_object_id
+     LEFT JOIN video_technical_metadata tech ON tech.video_id = v.id
      LEFT JOIN usage_permission_types p ON p.code = COALESCE(v.usage_permission_code, s.default_usage_permission_code)
      WHERE v.deleted_at IS NULL AND v.id > $1
        AND ($2::text IS NULL OR de.breed_reported = $2)
@@ -85,6 +88,13 @@ export function videoJson(row: Record<string, unknown>, includePii: boolean) {
     is_slow_motion: field(row.is_slow_motion_status, row.is_slow_motion),
     usage_permission: field(row.usage_permission_status, row.usage_permission_code),
     breed: row.breed_reported ?? null,
+    age_months: field(row.age_months_status, row.age_months),
+    weight_kg: field(row.weight_kg_status, row.weight_kg),
+    duration_ms: row.duration_ms == null ? null : Number(row.duration_ms),
+    width: row.width == null ? null : Number(row.width),
+    height: row.height == null ? null : Number(row.height),
+    fps_average: row.fps_average == null ? null : Number(row.fps_average),
+    drive_file_id: row.provider_object_id ?? null,
     sha256: row.sha256 ? Buffer.from(row.sha256 as Buffer).toString("hex") : null,
   };
   if (includePii) body.researcher = { name: row.full_name, email: row.email };
@@ -96,7 +106,11 @@ function field(status: unknown, value: unknown) {
 }
 
 export function videosToCsv(rows: Array<Record<string, unknown>>) {
-  const header = ["id", "submission_id", "dog_id", "original_filename", "review_status", "gait_type", "surface", "breed"];
+  const header = [
+    "id", "submission_id", "dog_id", "original_filename", "size_bytes", "review_status",
+    "recorded_on", "camera_angle", "gait_type", "surface", "is_slow_motion", "breed",
+    "duration_ms", "width", "height", "fps_average", "drive_file_id",
+  ];
   const lines = [header.join(",")];
   for (const row of rows) {
     lines.push(
@@ -105,10 +119,19 @@ export function videosToCsv(rows: Array<Record<string, unknown>>) {
         row.submission_id,
         row.dog_id,
         row.original_filename,
+        row.size_bytes,
         row.review_status,
+        (row.recorded_on as { value?: unknown } | undefined)?.value,
+        (row.camera_angle as { value?: unknown } | undefined)?.value,
         (row.gait_type as { value?: unknown } | undefined)?.value,
         (row.surface as { value?: unknown } | undefined)?.value,
+        (row.is_slow_motion as { value?: unknown } | undefined)?.value,
         row.breed,
+        row.duration_ms,
+        row.width,
+        row.height,
+        row.fps_average,
+        row.drive_file_id,
       ]
         .map((value) => csvCell(value))
         .join(","),
