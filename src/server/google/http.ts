@@ -22,6 +22,7 @@ export async function googleJson<T>(
   }
   const payload = (await response.json().catch(() => null)) as T | null;
   if (!response.ok && (response.status === 429 || response.status >= 500) && attempt < 2) {
+    await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
     return googleJson(fetchImpl, url, token, body, method, attempt + 1);
   }
   if (!response.ok || payload === null) {

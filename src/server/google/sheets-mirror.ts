@@ -9,11 +9,36 @@ import { getPool } from "@/server/db/pool";
 
 const MIRROR_TABS = INVENTORY_TABS;
 
-export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof fetch = fetch) {
+export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof fetch = fetch, submissionPublicId?: string) {
   for (const tab of MIRROR_TABS) assertManagedTab(tab);
   const token = await requestAccessToken(config, fetchImpl);
   await assertPetLensAccount(token, fetchImpl);
   await withSessionLock(814202, async () => {
+    const snapshot = await getPool().query<{ entity_type: string; entity_id: string; tab: string; desired_version: string }>(
+      `SELECT entity_type, entity_id::text, tab, desired_version::text FROM sheet_sync_state WHERE status <> 'synced'`,
+    );
+    await recordAttempt("started", "Full mirror started", submissionPublicId);
+    try {
+      await writeMirror(token, config, fetchImpl);
+      await markSnapshotSynced(snapshot);
+      await recordAttempt("succeeded", "Full mirror completed", submissionPublicId);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Sheets sync failed";
+      for (const row of snapshot.rows) {
+        await getPool().query(
+          `UPDATE sheet_sync_state
+           SET status = 'failed', attempts = attempts + 1, last_error = $5, next_attempt_at = now()
+           WHERE entity_type = $1 AND entity_id = $2 AND tab = $3 AND desired_version = $4`,
+          [row.entity_type, row.entity_id, row.tab, row.desired_version, detail],
+        );
+      }
+      await recordAttempt("failed", detail, submissionPublicId);
+      throw error;
+    }
+  });
+}
+
+async function writeMirror(token: string, config: GoogleConfig, fetchImpl: typeof fetch) {
     const sheets = await spreadsheetSheets(token, config.sheetId, fetchImpl);
     const titles = sheets.map((sheet) => sheet.title);
     for (const tab of MIRROR_TABS) {
@@ -31,11 +56,6 @@ export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof 
     await syncSubmissionMirror(token, config.sheetId, fetchImpl);
     await syncObservedWorkbook(config, token, fetchImpl);
     await formatReportingTabs(token, config.sheetId, fetchImpl);
-    await getPool().query(
-      `UPDATE sheet_sync_state SET status = 'synced', synced_version = desired_version, last_synced_at = now(), last_error = NULL
-       WHERE status <> 'synced'`,
-    );
-  });
 }
 
 export function inventoryFilterRange(sheetId: number, columns: number) {
@@ -66,10 +86,12 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
   if (header.some((cell) => cell.trim()) && !sameHeader(header, expected)) {
     throw new SubmissionNotSaved(`The sheet tab ${tab} already has a different header. Nothing on that tab was changed.`);
   }
-  const expectedIds = new Set(rows.slice(1).map((row) => row[0]));
+  const expectedIds = new Set(rows.slice(1).map((row) => rowKey(tab, row)));
+  const retired = await retiredPortalIds(tab);
   const preserved = current.slice(1).flatMap((row) => {
     const id = String(row[0] ?? "").trim();
-    if (!id || expectedIds.has(id)) return [];
+    const key = rowKey(tab, row.map((cell) => String(cell)));
+    if (!id || expectedIds.has(key) || retired.has(id)) return [];
     return [row.map((cell) => String(cell))];
   });
   const values = [expected, ...rows.slice(1), ...preserved];
@@ -98,7 +120,43 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
 }
 
 function sameHeader(current: string[], expected: string[]) {
-  return expected.every((cell, index) => (current[index] ?? "") === cell);
+  return current.length === expected.length && expected.every((cell, index) => current[index] === cell);
+}
+
+function rowKey(tab: string, row: string[]) {
+  if (tab === "DOG ENTRIES" || tab === "DOG DATA") return `${row[0] ?? ""}|${row[1] ?? ""}`;
+  return String(row[0] ?? "");
+}
+
+async function retiredPortalIds(tab: string) {
+  if (tab === "VIDEO INVENTORY") {
+    const rows = await getPool().query<{ public_id: string }>("SELECT public_id FROM videos WHERE deleted_at IS NOT NULL");
+    return new Set(rows.rows.map((row) => row.public_id));
+  }
+  if (tab === "DOCUMENT INVENTORY") {
+    const rows = await getPool().query<{ public_id: string }>("SELECT public_id FROM documents WHERE deleted_at IS NOT NULL");
+    return new Set(rows.rows.map((row) => row.public_id));
+  }
+  return new Set<string>();
+}
+
+async function recordAttempt(status: "started" | "succeeded" | "failed", detail: string, submissionPublicId?: string) {
+  await getPool().query(
+    `INSERT INTO sheet_sync_attempts (submission_id, status, detail)
+     VALUES ((SELECT id FROM submissions WHERE public_id = $1), $2, $3)`,
+    [submissionPublicId ?? null, status, detail],
+  );
+}
+
+async function markSnapshotSynced(snapshot: { rows: { entity_type: string; entity_id: string; tab: string; desired_version: string }[] }) {
+  for (const row of snapshot.rows) {
+    await getPool().query(
+      `UPDATE sheet_sync_state
+       SET status = 'synced', synced_version = desired_version, last_synced_at = now(), last_error = NULL
+       WHERE entity_type = $1 AND entity_id = $2 AND tab = $3 AND desired_version = $4`,
+      [row.entity_type, row.entity_id, row.tab, row.desired_version],
+    );
+  }
 }
 
 async function formatReportingTabs(token: string, sheetId: string, fetchImpl: typeof fetch) {

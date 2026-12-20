@@ -17,7 +17,7 @@ type Claimed = { id: number; kind: string; payload: Record<string, unknown> };
 export async function runClaimedJob(job: Claimed) {
   try {
     if (job.kind === "upload.expire") await purgeExpiredSessions();
-    else if (job.kind === "sheets.sync") await runSheets();
+    else if (job.kind === "sheets.sync") await runSheets(job.payload);
     else if (job.kind === "drive.organize") await organizeReviewedVideo(Number(job.payload.videoId));
     else if (job.kind === "video.probe") await probeVideo(Number(job.payload.videoId));
     else if (job.kind === "archive.extract") await requireFinishedExtraction(Number(job.payload.archiveId));
@@ -29,10 +29,11 @@ export async function runClaimedJob(job: Claimed) {
   }
 }
 
-async function runSheets() {
+async function runSheets(payload: Record<string, unknown>) {
   const config = readGoogleConfig();
   if (!config) throw new Error("Google Sheets is not connected.");
-  await syncInventoryTabs(config, fetch);
+  const submissionId = typeof payload.submissionId === "string" ? payload.submissionId : undefined;
+  await syncInventoryTabs(config, fetch, submissionId);
 }
 
 export async function probeVideo(videoId: number, runner?: (filePath: string) => Promise<TechnicalProbe>) {

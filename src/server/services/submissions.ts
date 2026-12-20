@@ -5,9 +5,9 @@ import { withTransaction } from "@/server/db/tx";
 import type { GoogleConfig } from "@/server/google/config";
 import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
-import { submissionRow, upsertSubmissionRow } from "@/server/google/submit";
 import { ensureSubmissionTree, findSubmissionFolder } from "@/server/storage/adapters/google-drive";
 import { currentConsentVersion, productionIntakeBlock } from "@/server/services/consent";
+import { enqueueSheetSync, markSubmissionSyncPending, recordUnprovidedPermissions } from "@/server/google/sync-queue";
 import { applyDogPlan, type DogPlan } from "@/server/services/identity";
 import { hashToken, newSecretToken, tokenMatches } from "@/server/security/token";
 
@@ -135,6 +135,12 @@ async function insertSubmission(
     ],
   );
   await client.query(
+    `INSERT INTO submission_permission_answers (submission_id, permission_key, status)
+     SELECT $1, permission_key, 'not_provided'
+     FROM (VALUES ('research'), ('ai_development'), ('ai_training'), ('testing'), ('publication')) AS keys(permission_key)`,
+    [submission.id],
+  );
+  await client.query(
     `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, after)
      VALUES ('researcher', $1, 'submission.create', 'submission', $2, $3::jsonb)`,
     [input.email, submission.public_id, JSON.stringify({ consentVersionId: input.consentVersionId })],
@@ -242,74 +248,27 @@ export async function finalizePortalSubmission(input: {
     organizationName: input.record.organizationName,
   };
   if (existing.rows[0]?.intake_status === "finalized") {
-    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending: false, alreadyFinalized: true, ...receipt };
+    const pending = await getPool().query<{ status: string }>(
+      `SELECT status FROM sheet_sync_state WHERE entity_type = 'submission' AND entity_id = $1 AND tab = 'SUBMISSIONS'`,
+      [access.id],
+    );
+    const syncPending = pending.rows[0]?.status !== "synced";
+    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending, alreadyFinalized: true, ...receipt };
   }
   const stored = await getPool().query<{ stored: string }>(
     "SELECT COUNT(*)::text AS stored FROM upload_sessions WHERE submission_id = $1 AND status = 'completed'",
     [access.id],
   );
   if (Number(stored.rows[0]?.stored ?? 0) === 0) throw new SubmissionNotSaved("Nothing was saved.");
-  const folder = await getPool().query<{ provider_container_id: string }>(
-    "SELECT provider_container_id FROM storage_containers WHERE submission_id = $1 AND kind = 'root'",
-    [access.id],
-  );
   const partial = input.failedCount > 0;
-  let syncPending = false;
-  if (input.config) {
-    try {
-      const token = await requestAccessToken(input.config, input.fetchImpl ?? fetch);
-      const fileIds = (
-        await getPool().query<{ provider_object_id: string }>(
-          `SELECT provider_object_id FROM storage_objects so
-           JOIN storage_containers c ON c.id = so.container_id
-           WHERE c.submission_id = $1 AND so.provider_object_id IS NOT NULL`,
-          [access.id],
-        )
-      ).rows.map((row) => row.provider_object_id);
-      await upsertSubmissionRow(
-        token,
-        input.config.sheetId,
-        submissionRow({
-          submissionId: input.submissionId,
-          record: input.record,
-          videoCount,
-          documentCount,
-          folderId: folder.rows[0]?.provider_container_id ?? "",
-          fileIds,
-          date: (input.now ?? new Date()).toISOString(),
-          status: partial ? "Partial" : "Received",
-        }),
-        input.fetchImpl ?? fetch,
-      );
-      await getPool().query(
-        `INSERT INTO sheet_sync_state (entity_type, entity_id, tab, status, synced_version, last_synced_at)
-         VALUES ('submission', $1, 'SUBMISSIONS', 'synced', 1, now())
-         ON CONFLICT (entity_type, entity_id, tab)
-         DO UPDATE SET status = 'synced', synced_version = sheet_sync_state.desired_version, last_synced_at = now(), last_error = NULL`,
-        [access.id],
-      );
-    } catch (error) {
-      syncPending = true;
-      await getPool().query(
-        `INSERT INTO sheet_sync_state (entity_type, entity_id, tab, status, last_error, next_attempt_at)
-         VALUES ('submission', $1, 'SUBMISSIONS', 'failed', $2, now())
-         ON CONFLICT (entity_type, entity_id, tab)
-         DO UPDATE SET status = 'failed', attempts = sheet_sync_state.attempts + 1, last_error = EXCLUDED.last_error, next_attempt_at = now()`,
-        [access.id, error instanceof Error ? error.message : "Sheets sync failed"],
-      );
-      await getPool().query(
-        `INSERT INTO jobs (kind, payload, run_after) VALUES ('sheets.sync', $1::jsonb, now())`,
-        [JSON.stringify({ submissionId: input.submissionId })],
-      );
-    }
-  } else {
-    syncPending = true;
-  }
+  await recordUnprovidedPermissions(access.id);
+  await markSubmissionSyncPending(access.id);
+  await enqueueSheetSync(input.submissionId);
   await getPool().query(
     `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
     [access.id, partial],
   );
-  return { submissionId: input.submissionId, partial, syncPending, alreadyFinalized: false, ...receipt };
+  return { submissionId: input.submissionId, partial, syncPending: true, alreadyFinalized: false, ...receipt };
 }
 
 export function dailyByteLimit() {

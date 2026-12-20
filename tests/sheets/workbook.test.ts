@@ -48,7 +48,7 @@ describe("observed workbook tabs", () => {
     const consentRow = consent?.values.find((row) => row[0] === created.submissionId);
     assert.ok(consentRow);
     assert.equal(consentRow[4], "placeholder-not-for-production");
-    assert.deepEqual(consentRow.slice(5, 10), ["", "", "", "", ""]);
+    assert.deepEqual(consentRow.slice(5, 10), ["not_provided", "not_provided", "not_provided", "not_provided", "not_provided"]);
   });
 
   it("does not write OWNER DATA when its header is different", async () => {

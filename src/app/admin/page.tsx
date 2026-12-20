@@ -185,6 +185,7 @@ export default async function AdminPage({
             ))}
           </ul>
           {roleAllows(admin.role, "review") ? <FailedJobs csrf={csrf} submission={String(detail.submission.public_id)} /> : null}
+          <SyncAttempts submissionPublicId={String(detail.submission.public_id)} />
         </section>
       ) : null}
     </main>
@@ -215,17 +216,23 @@ function videoGaps(video: Record<string, unknown>) {
 }
 
 async function FailedJobs({ csrf, submission }: { csrf: string; submission: string }) {
-  const jobs = await getPool().query<{ id: string; kind: string; last_error: string | null }>(
-    "SELECT id::text, kind, last_error FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 20",
+  const jobs = await getPool().query<{ id: string; kind: string; last_error: string | null; attempts: number; max_attempts: number; payload: Record<string, unknown> }>(
+    "SELECT id::text, kind, last_error, attempts, max_attempts, payload FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 50",
   );
-  if (jobs.rows.length === 0) return null;
+  const { submissionPublicIdForJob } = await import("@/server/jobs/submission");
+  const visible = [];
+  for (const job of jobs.rows) {
+    const owner = await submissionPublicIdForJob(job.kind, job.payload ?? {});
+    if (owner === submission) visible.push(job);
+  }
+  if (visible.length === 0) return null;
   return (
     <div className="mt-4">
       <h3 className="font-semibold text-navy">Failed jobs</h3>
       <ul>
-        {jobs.rows.map((job) => (
+        {visible.map((job) => (
           <li key={job.id} className="mt-2">
-            {job.kind} · {job.last_error ?? ""}
+            {submission} · {job.kind} · attempt {job.attempts}/{job.max_attempts} · {job.last_error ?? ""}
             <form className="mt-1" method="post" action="/api/admin/jobs">
               <input type="hidden" name="csrf" value={csrf} />
               <input type="hidden" name="id" value={job.id} />
@@ -237,6 +244,40 @@ async function FailedJobs({ csrf, submission }: { csrf: string; submission: stri
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+async function SyncAttempts({ submissionPublicId }: { submissionPublicId: string }) {
+  const attempts = await getPool().query<{ status: string; detail: string | null; created_at: Date }>(
+    `SELECT a.status, a.detail, a.created_at
+     FROM sheet_sync_attempts a
+     JOIN submissions s ON s.id = a.submission_id
+     WHERE s.public_id = $1
+     ORDER BY a.id DESC
+     LIMIT 10`,
+    [submissionPublicId],
+  );
+  const state = await getPool().query<{ tab: string; status: string; last_error: string | null }>(
+    `SELECT tab, status, last_error FROM sheet_sync_state
+     WHERE entity_type = 'submission' AND entity_id = (SELECT id FROM submissions WHERE public_id = $1)`,
+    [submissionPublicId],
+  );
+  return (
+    <div className="mt-4">
+      <h3 className="font-semibold text-navy">Sheet sync</h3>
+      <ul>
+        {state.rows.map((row) => (
+          <li key={row.tab}>{row.tab} · {row.status} · {row.last_error ?? ""}</li>
+        ))}
+      </ul>
+      {attempts.rows.length > 0 ? (
+        <ul className="mt-2">
+          {attempts.rows.map((row, index) => (
+            <li key={`${row.created_at.toISOString()}-${index}`}>{row.status} · {row.detail ?? ""}</li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

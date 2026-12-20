@@ -67,7 +67,11 @@ Upload bytes sit in `upload_chunks` until the file or the archive extraction fin
 
 An owner, admin, or reviewer on that page also sees up to 20 jobs whose status is `failed`, newest first. The query is not limited to the submission on screen. Each row has a Retry job button. The button posts the job id to `/api/admin/jobs`. That route checks the request origin, the admin session, the `review` permission, and the CSRF token, then calls `requeueFailedJob` and records a `job.retry` audit event. `requeueFailedJob` updates that row only when its status is `failed`: it sets the status to `queued`, sets `run_after` to now, and clears `locked_at` and `last_error`. It does not reset `attempts`. A failed `sheets.sync` job is included. A `dataset_user` does not see the button.
 
-The worker still retries a throwing job with backoff until `max_attempts`, and only then marks it `failed`. The button applies after that. The button and `requeueFailedJob` are implemented. They have not been used to recover a live Google Sheets write. No test spreadsheet id is configured, and `Data - PETLENS FORM` was not written for this check. Queuing a job again is not evidence that Sheets synchronization works.
+The worker still retries a throwing job with backoff until `max_attempts`, and only then marks it `failed`. A manual retry resets `attempts` to 0 and keeps `last_error` until the next failure. Each failure is also stored in `job_attempts`. The button applies after that. The failed-job list on a submission page shows only jobs that belong to that submission. A retry request for a job owned by another submission is refused.
+
+Finalize marks the submission sheet state `pending` and enqueues `sheets.sync`. It does not mark the submission synced after writing only `SUBMISSIONS`. A review enqueues the same job. The worker rewrites the mirror under one lock, removes a soft-deleted portal video or document, keeps a row whose id is not a retired portal id, and marks only the sync rows whose `desired_version` is unchanged. A header must match the expected columns exactly, including length. `RESPONSES` is still not written. `BATCH SUBMISSIONS` remains one row per submission.
+
+Each submission stores five permission answers: research, AI development, AI training, testing, and publication. New rows are `not_provided`. The form does not collect those answers yet. The sheet writes each answer separately. `not_provided` is not a grant. Recorded answers cannot be updated or deleted.
 
 ## Not in the schema
 

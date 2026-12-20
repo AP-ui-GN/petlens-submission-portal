@@ -293,6 +293,10 @@ No new Google call was made in this audit. No code change. The documents are `do
 4. Synthetic files remain: `PL-2026-8800` and `PL-2026-8801` in incoming; `PL-2026-8802` in incoming with `retry.mp4` and `large.mp4`; `VID-000002__approve-me.mp4` in `02 - Approved Videos`; `VID-000003__reject-me.mp4` in `03 - Rejected Videos`. Cleanup was not done.
 5. Pull request #8 is still open, conflicting, and must not be merged. Pull request #10 is merged. Current `main` is `c0cdba8a2aacaebe27e18c562876fa5461e00638`. During the Drive test in sections 1 through 16, pull request #10 had not been merged and `main` was `56aab9a`.
 
+## 18. Synchronization correction
+
+This section is a code change, not a live Google result. Finalize now enqueues `sheets.sync` and leaves the submission pending. A review enqueues the same job. The mirror rejects a header whose column count differs, drops a soft-deleted portal video, and records each sync attempt. Five permission answers are stored separately and default to `not_provided`. No spreadsheet was written in this pass. Live create, update, retry, and recovery remain blocked until a spreadsheet other than `Data - PETLENS FORM` is configured.
+
 ## 12. Verdict
 
 **GOOGLE SHEETS INTEGRATION INCOMPLETE**

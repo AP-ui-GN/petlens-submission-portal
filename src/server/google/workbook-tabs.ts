@@ -83,11 +83,12 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
   if (header.some((cell) => cell.trim()) && !sameHeader(header, expected)) {
     throw new SubmissionNotSaved(`The sheet tab ${tab} already has a different header. Nothing on that tab was changed.`);
   }
-  const ids = new Set(rows.map((row) => row[0]));
+  const ids = new Set(rows.map((row) => observedKey(tab, row)));
   const preserved = current.slice(1).flatMap((row) => {
-    const id = String(row[0] ?? "").trim();
-    if (!id || ids.has(id)) return [];
-    return [row.map((cell) => String(cell))];
+    const cells = row.map((cell) => String(cell));
+    const id = String(cells[0] ?? "").trim();
+    if (!id || ids.has(observedKey(tab, cells))) return [];
+    return [cells];
   });
   const values = [expected, ...rows, ...preserved];
   await googleJson(
@@ -97,6 +98,21 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
     { values },
     "PUT",
   );
+  const leftovers = current.slice(values.length);
+  if (leftovers.length > 0) {
+    const clearStart = values.length + 1;
+    await googleJson(
+      fetchImpl,
+      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${clearStart}:Z${current.length}`)}:clear`,
+      token,
+      {},
+    );
+  }
+}
+
+function observedKey(tab: string, row: string[]) {
+  if (tab === "DOG DATA") return `${row[0] ?? ""}|${row[1] ?? ""}`;
+  return String(row[0] ?? "");
 }
 
 function sameHeader(current: string[], expected: string[]) {
@@ -150,7 +166,7 @@ async function dogRows() {
   ]);
 }
 
-/** The five permission columns stay blank. One general status is not five grants. */
+/** Each permission column is its own stored answer. One status is never copied across the five. */
 async function consentRows() {
   const rows = await getPool().query<{
     public_id: string;
@@ -158,10 +174,20 @@ async function consentRows() {
     dog_ids: string | null;
     video_ids: string | null;
     version_label: string;
+    research: string;
+    ai_development: string;
+    ai_training: string;
+    testing: string;
+    publication: string;
   }>(
     `SELECT s.public_id, records.accepted_at, versions.version_label,
             (SELECT string_agg(dogs.public_id, ', ' ORDER BY entries.id) FROM dog_entries entries JOIN dogs ON dogs.id = entries.dog_id WHERE entries.submission_id = s.id) AS dog_ids,
-            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL) AS video_ids
+            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL) AS video_ids,
+            COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'research'), 'not_provided') AS research,
+            COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'ai_development'), 'not_provided') AS ai_development,
+            COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'ai_training'), 'not_provided') AS ai_training,
+            COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'testing'), 'not_provided') AS testing,
+            COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'publication'), 'not_provided') AS publication
      FROM submissions s
      JOIN consent_records records ON records.submission_id = s.id
      JOIN consent_versions versions ON versions.id = records.consent_version_id
@@ -173,11 +199,11 @@ async function consentRows() {
     row.dog_ids ?? "",
     row.video_ids ?? "",
     row.version_label,
-    "",
-    "",
-    "",
-    "",
-    "",
+    row.research,
+    row.ai_development,
+    row.ai_training,
+    row.testing,
+    row.publication,
     row.accepted_at.toISOString(),
   ]);
 }
