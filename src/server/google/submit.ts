@@ -142,7 +142,17 @@ export async function upsertSubmissionRow(token: string, sheetId: string, row: s
     );
     return;
   }
-  await appendValues(fetchImpl, token, sheetId, row);
+  try {
+    await appendValues(fetchImpl, token, sheetId, row);
+  } catch (error) {
+    const again = await googleJson<{ values?: string[][] }>(
+      fetchImpl,
+      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${SUBMISSION_TAB}!A:A`)}`,
+      token,
+    );
+    if ((again.values ?? []).some((value) => value[0] === row[0])) return;
+    throw error;
+  }
 }
 
 export function assertManagedTab(title: string) {
@@ -158,5 +168,8 @@ async function appendValues(fetchImpl: typeof fetch, token: string, sheetId: str
     `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`,
     token,
     { values: [row] },
+    undefined,
+    0,
+    false,
   );
 }

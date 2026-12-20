@@ -295,7 +295,7 @@ No new Google call was made in this audit. No code change. The documents are `do
 
 ## 18. Synchronization correction
 
-This section is a code change, not a live Google result. Finalize now enqueues `sheets.sync` and leaves the submission pending. A review enqueues the same job. The mirror rejects a header whose column count differs, drops a soft-deleted portal video, and records each sync attempt. Five permission answers are stored separately and default to `not_provided`. No spreadsheet was written in this pass. Live create, update, retry, and recovery remain blocked until a spreadsheet other than `Data - PETLENS FORM` is configured.
+This section is a code change, not a live Google result. Finalize sets the submission to `finalized` and enqueues `sheets.sync` in one transaction. A review saves the decision, bumps the desired sync version, and enqueues the same job in one transaction. The mirror writes only finalized submissions, drops a soft-deleted portal video or document even when it is the last row, and keeps a foreign row such as `FORM-VIDEO`. Five permission answers are stored separately and default to `not_provided`. No spreadsheet was written in this pass. Live create, update, retry, and recovery remain blocked until a spreadsheet other than `Data - PETLENS FORM` is configured.
 
 ## 12. Verdict
 

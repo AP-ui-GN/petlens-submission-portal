@@ -1,8 +1,9 @@
-import { INVENTORY_TABS, SUBMISSION_TAB, type GoogleConfig } from "@/server/google/config";
+import { INVENTORY_TABS, SHEET_COLUMNS, SUBMISSION_TAB, type GoogleConfig } from "@/server/google/config";
 import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
 import { SubmissionNotSaved } from "@/server/google/errors";
-import { assertManagedTab, submissionRow, upsertSubmissionRow } from "@/server/google/submit";
+import { assertManagedTab, submissionRow } from "@/server/google/submit";
 import { googleJson } from "@/server/google/http";
+import { portalOwnedKeys } from "@/server/google/sheet-ownership";
 import { syncObservedWorkbook } from "@/server/google/workbook-tabs";
 import { withSessionLock } from "@/server/db/lock";
 import { getPool } from "@/server/db/pool";
@@ -41,7 +42,7 @@ export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof 
 async function writeMirror(token: string, config: GoogleConfig, fetchImpl: typeof fetch) {
     const sheets = await spreadsheetSheets(token, config.sheetId, fetchImpl);
     const titles = sheets.map((sheet) => sheet.title);
-    for (const tab of MIRROR_TABS) {
+    for (const tab of [SUBMISSION_TAB, ...MIRROR_TABS]) {
       if (!titles.includes(tab)) {
         await googleJson(fetchImpl, `https://sheets.googleapis.com/v4/spreadsheets/${config.sheetId}:batchUpdate`, token, {
           requests: [{ addSheet: { properties: { title: tab } } }],
@@ -87,11 +88,11 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
     throw new SubmissionNotSaved(`The sheet tab ${tab} already has a different header. Nothing on that tab was changed.`);
   }
   const expectedIds = new Set(rows.slice(1).map((row) => rowKey(tab, row)));
-  const retired = await retiredPortalIds(tab);
+  const owned = await portalOwnedKeys(tab);
   const preserved = current.slice(1).flatMap((row) => {
     const id = String(row[0] ?? "").trim();
     const key = rowKey(tab, row.map((cell) => String(cell)));
-    if (!id || expectedIds.has(key) || retired.has(id)) return [];
+    if (!id || expectedIds.has(key) || owned.has(key)) return [];
     return [row.map((cell) => String(cell))];
   });
   const values = [expected, ...rows.slice(1), ...preserved];
@@ -107,7 +108,7 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
   const safeToClear = leftovers.every((row) => {
     const cells = row.map((cell) => String(cell));
     const id = String(cells[0] ?? "").trim();
-    return id === "" || retired.has(id) || writtenKeys.has(rowKey(tab, cells));
+    return id === "" || owned.has(rowKey(tab, cells)) || writtenKeys.has(rowKey(tab, cells));
   });
   if (safeToClear && leftovers.length > 0) {
     const clearStart = values.length + 1;
@@ -129,18 +130,6 @@ function rowKey(tab: string, row: string[]) {
   return String(row[0] ?? "");
 }
 
-async function retiredPortalIds(tab: string) {
-  if (tab === "VIDEO INVENTORY") {
-    const rows = await getPool().query<{ public_id: string }>("SELECT public_id FROM videos WHERE deleted_at IS NOT NULL");
-    return new Set(rows.rows.map((row) => row.public_id));
-  }
-  if (tab === "DOCUMENT INVENTORY") {
-    const rows = await getPool().query<{ public_id: string }>("SELECT public_id FROM documents WHERE deleted_at IS NOT NULL");
-    return new Set(rows.rows.map((row) => row.public_id));
-  }
-  return new Set<string>();
-}
-
 async function recordAttempt(status: "started" | "succeeded" | "failed", detail: string, submissionPublicId?: string) {
   await getPool().query(
     `INSERT INTO sheet_sync_attempts (submission_id, status, detail)
@@ -154,7 +143,17 @@ async function markSnapshotSynced(snapshot: { rows: { entity_type: string; entit
     await getPool().query(
       `UPDATE sheet_sync_state
        SET status = 'synced', synced_version = desired_version, last_synced_at = now(), last_error = NULL
-       WHERE entity_type = $1 AND entity_id = $2 AND tab = $3 AND desired_version = $4`,
+       WHERE entity_type = $1 AND entity_id = $2 AND tab = $3 AND desired_version = $4
+         AND (
+           ($1 = 'submission' AND EXISTS (
+             SELECT 1 FROM submissions WHERE id = $2::bigint AND intake_status = 'finalized'
+           ))
+           OR ($1 = 'video' AND EXISTS (
+             SELECT 1 FROM videos v
+             JOIN submissions s ON s.id = v.submission_id
+             WHERE v.id = $2::bigint AND s.intake_status = 'finalized'
+           ))
+         )`,
       [row.entity_type, row.entity_id, row.tab, row.desired_version],
     );
   }
@@ -256,12 +255,8 @@ async function dogInventoryRows() {
   const result = await getPool().query<{ public_id: string; status: string; confirmed_breed: string | null; entries: string }>(
     `SELECT dogs.public_id, dogs.status, dogs.confirmed_breed, COUNT(de.id)::text AS entries
      FROM dogs
-     LEFT JOIN dog_entries de ON de.dog_id = dogs.id
-     WHERE EXISTS (
-       SELECT 1 FROM dog_entries entries
-       JOIN submissions s ON s.id = entries.submission_id
-       WHERE entries.dog_id = dogs.id AND s.intake_status = 'finalized'
-     )
+     JOIN dog_entries de ON de.dog_id = dogs.id
+     JOIN submissions s ON s.id = de.submission_id AND s.intake_status = 'finalized'
      GROUP BY dogs.id
      ORDER BY dogs.id`,
   );
@@ -298,11 +293,13 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
      WHERE s.intake_status = 'finalized'
      ORDER BY s.id`,
   );
-  for (const row of result.rows) {
-    await upsertSubmissionRow(
-      token,
-      sheetId,
-      submissionRow({
+  await replaceTab(
+    token,
+    sheetId,
+    SUBMISSION_TAB,
+    [
+      [...SHEET_COLUMNS],
+      ...result.rows.map((row) => submissionRow({
         submissionId: row.public_id,
         record: {
           fullName: row.full_name,
@@ -317,11 +314,11 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
         folderId: row.folder_id ?? "",
         fileIds: [],
         date: new Date(row.created_at).toISOString(),
-        status: row.intake_status === "finalized" ? "Received" : "Partial",
-      }),
-      fetchImpl,
-    );
-  }
+        status: "Received",
+      })),
+    ],
+    fetchImpl,
+  );
 }
 
 async function dogRows() {

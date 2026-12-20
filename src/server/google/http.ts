@@ -7,22 +7,23 @@ export async function googleJson<T>(
   body?: unknown,
   method?: "POST" | "PUT" | "PATCH" | "DELETE",
   attempt = 0,
+  retry = true,
 ): Promise<T> {
   let response: Response;
   try {
     response = await fetchImpl(url, {
-    method: method ?? (body === undefined ? "GET" : "POST"),
-    headers: {
-      authorization: `Bearer ${token}`,
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(30_000),
+      method: method ?? (body === undefined ? "GET" : "POST"),
+      headers: {
+        authorization: `Bearer ${token}`,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
     });
   } catch (error) {
-    if (attempt < 2) {
+    if (retry && attempt < 2) {
       await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
-      return googleJson(fetchImpl, url, token, body, method, attempt + 1);
+      return googleJson(fetchImpl, url, token, body, method, attempt + 1, retry);
     }
     const message = url.includes("sheets.googleapis.com")
       ? "Google Sheets did not record the submission. Nothing was confirmed."
@@ -34,9 +35,9 @@ export async function googleJson<T>(
     return undefined as T;
   }
   const payload = (await response.json().catch(() => null)) as T | null;
-  if (!response.ok && (response.status === 429 || response.status >= 500) && attempt < 2) {
+  if (retry && !response.ok && (response.status === 429 || response.status >= 500) && attempt < 2) {
     await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
-    return googleJson(fetchImpl, url, token, body, method, attempt + 1);
+    return googleJson(fetchImpl, url, token, body, method, attempt + 1, retry);
   }
   if (!response.ok || payload === null) {
     const message = url.includes("sheets.googleapis.com")

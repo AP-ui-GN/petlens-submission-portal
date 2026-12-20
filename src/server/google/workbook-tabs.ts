@@ -2,6 +2,7 @@ import type { GoogleConfig } from "@/server/google/config";
 import { SubmissionNotSaved } from "@/server/google/errors";
 import { googleJson } from "@/server/google/http";
 import { getPool } from "@/server/db/pool";
+import { portalOwnedKeys } from "@/server/google/sheet-ownership";
 
 /** Headers read from Data - PETLENS FORM on 16 Dec 2026. A different header is refused. */
 export const OBSERVED_WORKBOOK_HEADERS = {
@@ -84,10 +85,12 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
     throw new SubmissionNotSaved(`The sheet tab ${tab} already has a different header. Nothing on that tab was changed.`);
   }
   const ids = new Set(rows.map((row) => observedKey(tab, row)));
+  const owned = await portalOwnedKeys(tab);
   const preserved = current.slice(1).flatMap((row) => {
     const cells = row.map((cell) => String(cell));
     const id = String(cells[0] ?? "").trim();
-    if (!id || ids.has(observedKey(tab, cells))) return [];
+    const key = observedKey(tab, cells);
+    if (!id || ids.has(key) || owned.has(key)) return [];
     return [cells];
   });
   const values = [expected, ...rows, ...preserved];
@@ -98,8 +101,15 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
     { values },
     "PUT",
   );
+  const writtenKeys = new Set(values.map((row) => observedKey(tab, row)));
   const leftovers = current.slice(values.length);
-  if (leftovers.length > 0) {
+  const safeToClear = leftovers.every((row) => {
+    const cells = row.map((cell) => String(cell));
+    const id = String(cells[0] ?? "").trim();
+    const key = observedKey(tab, cells);
+    return id === "" || owned.has(key) || writtenKeys.has(key);
+  });
+  if (safeToClear && leftovers.length > 0) {
     const clearStart = values.length + 1;
     await googleJson(
       fetchImpl,

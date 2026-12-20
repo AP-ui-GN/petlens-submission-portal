@@ -271,4 +271,266 @@ describe("sheet sync audit", () => {
     );
     assert.equal(state.rows[0]?.status, "failed");
   });
+
+  it("removes a draft portal row and keeps a foreign row", async () => {
+    await resetDatabase();
+    const draft = await sampleSubmission("audit-draft-row");
+    const reserved = await reserveUpload({
+      submissionId: draft.submissionId,
+      clientFileKey: crypto.randomUUID(),
+      name: "clip.mp4",
+      relativePath: "clip.mp4",
+      category: "video",
+      size: 4,
+      mimeType: "video/mp4",
+      maxSubmissionBytes: 1000,
+    });
+    await recordChunk(reserved.id, 4, "drive-file");
+    const video = await getPool().query<{ public_id: string }>("SELECT public_id FROM videos");
+    const header = ["Video ID", "Submission ID", "Original filename", "Review", "Drive file id", "Drive link", "SHA-256"];
+    let sheet = [
+      header,
+      ["FORM-VIDEO", "FORM", "old.mp4", "incoming", "abc", "", ""],
+      [video.rows[0]?.public_id ?? "", draft.submissionId, "clip.mp4", "incoming", "drive-file", "", ""],
+    ];
+    const fetchImpl = overlayFetch(() => sheet, (next) => {
+      sheet = next;
+    }, "VIDEO INVENTORY");
+    await syncInventoryTabs(config, fetchImpl, draft.submissionId);
+    assert.equal(sheet.some((row) => row[0] === video.rows[0]?.public_id), false);
+    assert.equal(sheet.some((row) => row[0] === "FORM-VIDEO"), true);
+  });
+
+  it("clears a soft-deleted document from the last sheet row", async () => {
+    await resetDatabase();
+    const created = await sampleSubmission("audit-document");
+    const reserved = await reserveUpload({
+      submissionId: created.submissionId,
+      clientFileKey: crypto.randomUUID(),
+      name: "notes.pdf",
+      relativePath: "notes.pdf",
+      category: "document",
+      size: 4,
+      mimeType: "application/pdf",
+      maxSubmissionBytes: 1000,
+    });
+    await recordChunk(reserved.id, 4, "drive-doc");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
+    const document = await getPool().query<{ id: string; public_id: string }>("SELECT id::text, public_id FROM documents");
+    await getPool().query("UPDATE documents SET deleted_at = now() WHERE id = $1", [document.rows[0]?.id]);
+    const header = ["Document ID", "Submission ID", "Original filename", "Drive file id", "Drive link", "SHA-256"];
+    let sheet = [
+      header,
+      ["FORM-DOC", "FORM", "old.pdf", "abc", "", ""],
+      [document.rows[0]?.public_id ?? "", created.submissionId, "notes.pdf", "", "", ""],
+    ];
+    const fetchImpl = overlayFetch(() => sheet, (next) => {
+      sheet = next;
+    }, "DOCUMENT INVENTORY");
+    await syncInventoryTabs(config, fetchImpl, created.submissionId);
+    assert.equal(sheet.some((row) => row[0] === document.rows[0]?.public_id), false);
+    assert.equal(sheet.filter((row) => row[0] === "FORM-DOC").length, 1);
+    await syncInventoryTabs(config, fetchImpl, created.submissionId);
+    assert.equal(sheet.some((row) => row[0] === document.rows[0]?.public_id), false);
+    assert.equal(sheet.filter((row) => row[0] === "FORM-DOC").length, 1);
+  });
+
+  it("does not mark a submission synced when a later tab write fails", async () => {
+    await resetDatabase();
+    const created = await sampleSubmission("audit-partial");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
+    await getPool().query(
+      `INSERT INTO sheet_sync_state (entity_type, entity_id, tab, status)
+       VALUES ('submission', (SELECT id FROM submissions WHERE public_id = $1), 'SUBMISSIONS', 'pending')`,
+      [created.submissionId],
+    );
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
+      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
+      if (url.includes("fields=sheets.properties")) {
+        return Response.json({ sheets: [{ properties: { title: "VIDEO INVENTORY" } }, { properties: { title: "DOCUMENT INVENTORY" } }, { properties: { title: "SUBMISSIONS" } }] });
+      }
+      if (url.includes("DOCUMENT INVENTORY") && init?.method === "PUT") return new Response("no", { status: 500 });
+      if (url.includes(":batchUpdate") || url.includes(":clear") || url.includes(":append") || init?.method === "PUT") return Response.json({});
+      if (url.includes("/values/")) return Response.json({ values: [] });
+      throw new Error(url);
+    };
+    await assert.rejects(() => syncInventoryTabs(config, fetchImpl, created.submissionId), /did not record/);
+    const state = await getPool().query<{ status: string }>(
+      "SELECT status FROM sheet_sync_state WHERE entity_type = 'submission' AND tab = 'SUBMISSIONS'",
+    );
+    assert.equal(state.rows[0]?.status, "failed");
+  });
+
+  it("leaves a newer desired version pending when it changes during sync", async () => {
+    await resetDatabase();
+    const created = await sampleSubmission("audit-version");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
+    await getPool().query(
+      `INSERT INTO sheet_sync_state (entity_type, entity_id, tab, status, desired_version)
+       VALUES ('submission', (SELECT id FROM submissions WHERE public_id = $1), 'SUBMISSIONS', 'pending', 1)`,
+      [created.submissionId],
+    );
+    let bumped = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
+      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
+      if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
+      if (!bumped && init?.method === "PUT") {
+        bumped = true;
+        await getPool().query(
+          `UPDATE sheet_sync_state SET desired_version = desired_version + 1, status = 'pending'
+           WHERE entity_type = 'submission' AND tab = 'SUBMISSIONS'`,
+        );
+      }
+      if (url.includes(":batchUpdate") || url.includes(":clear") || url.includes(":append") || init?.method === "PUT") return Response.json({});
+      if (url.includes("/values/")) return Response.json({ values: [] });
+      throw new Error(url);
+    };
+    await syncInventoryTabs(config, fetchImpl, created.submissionId);
+    const state = await getPool().query<{ status: string; desired_version: string }>(
+      "SELECT status, desired_version::text FROM sheet_sync_state WHERE entity_type = 'submission' AND tab = 'SUBMISSIONS'",
+    );
+    assert.equal(state.rows[0]?.status, "pending");
+    assert.equal(state.rows[0]?.desired_version, "2");
+  });
+
+  it("keeps one row when two synchronizations run together", async () => {
+    await resetDatabase();
+    const created = await sampleSubmission("audit-concurrent");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
+    let sheet = [["ID", "name", "email", "organization", "field", "details", "date", "video count", "document count", "Drive references", "status", "notes"]];
+    const fetchImpl = overlayFetch(() => sheet, (next) => {
+      sheet = next;
+    }, "SUBMISSIONS");
+    await Promise.all([
+      syncInventoryTabs(config, fetchImpl, created.submissionId),
+      syncInventoryTabs(config, fetchImpl, created.submissionId),
+    ]);
+    assert.equal(sheet.filter((row) => row[0] === created.submissionId).length, 1);
+  });
+
+  it("does not publish a draft when a sync job runs before finalization", async () => {
+    await resetDatabase();
+    const created = await sampleSubmission("audit-race");
+    const reserved = await reserveUpload({
+      submissionId: created.submissionId,
+      clientFileKey: crypto.randomUUID(),
+      name: "clip.mp4",
+      relativePath: "clip.mp4",
+      category: "video",
+      size: 4,
+      mimeType: "video/mp4",
+      maxSubmissionBytes: 1000,
+    });
+    await recordChunk(reserved.id, 4, "drive-file");
+    const puts: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
+      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
+      if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }, { properties: { title: "VIDEO INVENTORY" } }] });
+      if (init?.method === "PUT") {
+        puts.push(String(init.body));
+        return Response.json({});
+      }
+      if (url.includes(":batchUpdate") || url.includes(":append") || url.includes(":clear") || url.includes("/values/")) return Response.json({ values: [] });
+      throw new Error(url);
+    };
+    await syncInventoryTabs(config, fetchImpl, created.submissionId);
+    assert.equal(puts.some((body) => body.includes(created.submissionId)), false);
+    const saved = await finalizePortalSubmission({
+      config: null,
+      submissionId: created.submissionId,
+      uploadToken: created.uploadToken ?? "",
+      failedCount: 0,
+      record: {
+        fullName: "Ruth Chen",
+        email: "r.chen.audit-race@northbank.edu",
+        organizationName: "Northbank",
+        fieldOfResearch: "Gait",
+        researchDetails: "Side view.",
+        notes: "A Labrador is short-striding. The protocol covers the walkway. Side videos show the stride.",
+      },
+    });
+    assert.equal(saved.alreadyFinalized, false);
+    const again = await finalizePortalSubmission({
+      config: null,
+      submissionId: created.submissionId,
+      uploadToken: created.uploadToken ?? "",
+      failedCount: 0,
+      record: {
+        fullName: "Ruth Chen",
+        email: "r.chen.audit-race@northbank.edu",
+        organizationName: "Northbank",
+        fieldOfResearch: "Gait",
+        researchDetails: "Side view.",
+        notes: "A Labrador is short-striding. The protocol covers the walkway. Side videos show the stride.",
+      },
+    });
+    assert.equal(again.alreadyFinalized, true);
+    const jobs = await getPool().query<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM jobs WHERE kind = 'sheets.sync' AND status = 'queued' AND payload->>'submissionId' = $1",
+      [created.submissionId],
+    );
+    assert.equal(jobs.rows[0]?.count, 1);
+    puts.length = 0;
+    await syncInventoryTabs(config, fetchImpl, created.submissionId);
+    assert.equal(puts.some((body) => body.includes(created.submissionId)), true);
+  });
+
+  it("recovers a lost append response without a second submission row", async () => {
+    await resetDatabase();
+    const { upsertSubmissionRow } = await import("../../src/server/google/submit");
+    const ids = ["ID"];
+    let appends = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = decodeURIComponent(String(input));
+      if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
+      if (url.includes("A1:L1")) return Response.json({ values: [["ID"]] });
+      if (url.includes("A:A")) return Response.json({ values: ids.map((id) => [id]) });
+      if (url.includes(":append")) {
+        appends += 1;
+        ids.push("PL-LOST");
+        throw new Error("The operation was aborted due to timeout");
+      }
+      if (init?.method === "PUT") return Response.json({});
+      throw new Error(url);
+    };
+    await upsertSubmissionRow("token", "sheet-audit", ["PL-LOST", "Ruth Chen"], fetchImpl);
+    assert.equal(appends, 1);
+    assert.equal(ids.filter((id) => id === "PL-LOST").length, 1);
+  });
 });
+
+function rangeTab(url: string) {
+  return url.match(/\/values\/([^!/:]+)!/)?.[1] ?? "";
+}
+
+function overlayFetch(read: () => string[][], write: (rows: string[][]) => void, tab: string): typeof fetch {
+  return async (input, init) => {
+    const url = decodeURIComponent(String(input));
+    if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
+    if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
+    if (url.includes("fields=sheets.properties")) {
+      return Response.json({ sheets: [{ properties: { title: tab } }, { properties: { title: "SUBMISSIONS" } }] });
+    }
+    if (rangeTab(url) === tab && url.includes(":clear")) {
+      const match = url.match(/A(\d+):Z(\d+)/);
+      const start = Number(match?.[1] ?? 0);
+      write(read().slice(0, start - 1));
+      return Response.json({});
+    }
+    if (rangeTab(url) === tab && init?.method === "PUT") {
+      const body = JSON.parse(String(init.body)) as { values: string[][] };
+      write([...body.values, ...read().slice(body.values.length)]);
+      return Response.json({});
+    }
+    if (rangeTab(url) === tab && init?.method !== "PUT") return Response.json({ values: read() });
+    if (url.includes(":batchUpdate") || url.includes(":append") || url.includes(":clear") || init?.method === "PUT") return Response.json({});
+    if (url.includes("/values/")) return Response.json({ values: [] });
+    throw new Error(url);
+  };
+}

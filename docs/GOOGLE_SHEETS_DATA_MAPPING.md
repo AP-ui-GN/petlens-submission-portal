@@ -6,7 +6,7 @@ PostgreSQL is the authority. The writer is `src/server/google/sheets-mirror.ts` 
 
 Unknown values stay blank in the sheet. The status that distinguishes `unknown` from `not_provided` is stored in PostgreSQL and is not a separate sheet column today.
 
-Repeated sync updates the row whose first column is the stable id. Rows whose first-column id is not in PostgreSQL are kept. A different header stops the sync and leaves that tab unchanged. `RESPONSES` is never read or written.
+Repeated sync updates the row whose first column is the stable id. Only finalized submissions are written. A portal id that is deleted, or that belongs to a submission that is not finalized, is removed. A row whose id is not a portal id is kept. A different header stops the sync and leaves that tab unchanged. `RESPONSES` is never read or written.
 
 The headers below are the headers the code writes now. Widening `VIDEO INVENTORY` or `DOG DATA` would disagree with the operational workbook and stop the sync. That change waits for a test spreadsheet.
 
@@ -26,12 +26,12 @@ One row per submission. Primary id: `PL-…` in column `ID`.
 | `video count` | Count of non-deleted videos | Yes | `0` |
 | `document count` | Count of non-deleted documents | Yes | `0` |
 | `Drive references` | `folder:` plus the root container id | Optional | Blank if the folder row is missing. The worker does not list file ids here |
-| `status` | `Received` when intake is `finalized`, otherwise `Partial` | Yes | — |
+| `status` | `Received`. Only a finalized submission is written | Yes | — |
 | `notes` | `submissions.notes` | Optional | Blank string |
 
 Review status, consent status, and sync status are not columns on this tab. They live on `videos`, `consent_records`, and `sheet_sync_state`.
 
-Update: upsert by `ID`. A later video does not append a second submission row.
+Update: the tab is rewritten from finalized submissions. A later sync does not append a second row for the same `ID`. A draft submission is not written.
 
 ## OWNER DATA
 
@@ -78,16 +78,16 @@ One row per submission that has a `consent_records` row. Primary id: `submission
 | `Dog ID` | Comma-separated dog public ids on the submission | Optional | No dog entries |
 | `Video ID` | Comma-separated video public ids | Optional | No videos |
 | `Submission Authorization` | `consent_versions.version_label` | Yes | The wording version that was recorded. A placeholder label is not an approved grant |
-| `Research Permission` | None until a distinct code exists | — | Blank. Not a copy of the general status |
-| `AI Development Permission` | None | — | Blank |
-| `AI Training Permission` | None | — | Blank |
-| `Testing Permission` | None | — | Blank |
-| `Publication Permission` | None | — | Blank |
+| `Research Permission` | `submission_permission_answers` for `research` | Yes | `not_provided`. A blank cell is not written |
+| `AI Development Permission` | `submission_permission_answers` for `ai_development` | Yes | `not_provided` |
+| `AI Training Permission` | `submission_permission_answers` for `ai_training` | Yes | `not_provided` |
+| `Testing Permission` | `submission_permission_answers` for `testing` | Yes | `not_provided` |
+| `Publication Permission` | `submission_permission_answers` for `publication` | Yes | `not_provided` |
 | `Consent Date` | `consent_records.accepted_at` | Yes | — |
 
-The version label is the `Submission Authorization` cell. The body hash stays in PostgreSQL. Per-video `usage_permission_code` stays on `videos`.
+The version label is the `Submission Authorization` cell. The body hash stays in PostgreSQL. A provided answer is written as its permission code. Any other status is written as that status. `not_provided` is not a grant.
 
-The five permission columns are blank on purpose. The database has one optional default status and an optional per-video code. Writing that one status into five columns claimed five answers the portal does not have. Blank is not a denial and not a grant.
+Each permission column is its own stored answer. One status is not copied across the five. A per-video row in `video_permission_answers` stays in PostgreSQL and is not copied into the submission consent row. `VIDEO INVENTORY` has no permission columns. The form does not yet collect the five answers, so new submissions store `not_provided` for each one.
 
 ## RESPONSES
 
@@ -188,8 +188,8 @@ The operational workbook does not have this tab. A sync would create it. That sy
 
 ## Sync rules
 
-`sheets.sync` calls `syncInventoryTabs`, which writes the inventory tabs, upserts `SUBMISSIONS`, then calls `syncObservedWorkbook` for `OWNER DATA`, `DOG DATA`, `CONSENT`, and `BATCH SUBMISSIONS`. A header mismatch throws. The submission stays finalized. `sheet_sync_state.status` becomes `failed` and the job retries until `max_attempts`.
+`sheets.sync` calls `syncInventoryTabs`, which rewrites the inventory tabs and `SUBMISSIONS`, then calls `syncObservedWorkbook` for `OWNER DATA`, `DOG DATA`, `CONSENT`, and `BATCH SUBMISSIONS`. Only finalized submissions are included. A header mismatch throws. The submission stays finalized. `sheet_sync_state.status` becomes `failed` and the job retries until `max_attempts`. A row is marked `synced` only when the full write succeeds and `desired_version` is unchanged.
 
-Rate-limit and HTTP 500 responses are retried inside `googleJson` up to two extra attempts. A permanent header mismatch is not retried into a different spreadsheet.
+Each Google call times out after 30 seconds. Rate-limit, HTTP 500, and timeout responses are retried inside `googleJson` up to two extra attempts, except a `SUBMISSIONS` append, which is not retried blindly. After a lost append response, column A is read again and a second append is skipped when the id is already present. A permanent header mismatch is not retried into a different spreadsheet. This rewrite still reads and writes every mirrored tab on every sync. That is safe for the current dataset size and is not an incremental design for thousands of videos.
 
 After `max_attempts`, the job status is `failed`. An owner, admin, or reviewer can queue that job again from the Retry job button on the admin submission page. The button posts to `/api/admin/jobs`, which calls `requeueFailedJob`. That control is implemented, including for `sheets.sync`. It has not been used in a live Sheets test. `consentRows()` writes the consent version label in `Submission Authorization`. Each permission column is read from its own `submission_permission_answers` row. A missing answer is written as `not_provided`. One status is not copied across the five columns. The form does not yet collect those five answers, so new submissions store `not_provided` for each one. `not_provided` is not a grant.
