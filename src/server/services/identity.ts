@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import { getPool } from "@/server/db/pool";
 import { withTransaction } from "@/server/db/tx";
+import { enqueueSheetSyncIfFinalized } from "@/server/google/sync-queue";
 import { isUuid } from "@/lib/ids";
 
 export type FieldStatus = "provided" | "unknown" | "not_provided" | "not_applicable";
@@ -88,7 +89,10 @@ async function recordClaim(client: PoolClient, entryId: number, claimedPublicId:
 
 export async function confirmDogLink(entryId: number, candidateDogId: number, actorId: number) {
   return withTransaction(async (client) => {
-    const entry = await client.query<{ dog_id: string }>("SELECT dog_id FROM dog_entries WHERE id = $1 FOR UPDATE", [entryId]);
+    const entry = await client.query<{ dog_id: string; submission_id: string }>(
+      "SELECT dog_id, submission_id::text FROM dog_entries WHERE id = $1 FOR UPDATE",
+      [entryId],
+    );
     const provisional = entry.rows[0]?.dog_id;
     if (!provisional) throw new Error("The dog entry does not exist.");
     await client.query(
@@ -106,12 +110,17 @@ export async function confirmDogLink(entryId: number, candidateDogId: number, ac
        VALUES ('admin', $1, 'dog.link', 'dog_entry', $2, $3::jsonb, $4::jsonb)`,
       [String(actorId), String(entryId), JSON.stringify({ dogId: provisional }), JSON.stringify({ dogId: candidateDogId })],
     );
+    await enqueueSheetSyncIfFinalized(Number(entry.rows[0]?.submission_id), client);
     return { provisionalDogId: Number(provisional), dogId: candidateDogId };
   });
 }
 
 export async function undoDogLink(entryId: number, actorId: number) {
   return withTransaction(async (client) => {
+    const entry = await client.query<{ submission_id: string }>(
+      "SELECT submission_id::text FROM dog_entries WHERE id = $1 FOR UPDATE",
+      [entryId],
+    );
     const audit = await client.query<{ before: { dogId?: number } | null }>(
       `SELECT before FROM audit_events
        WHERE action = 'dog.link' AND entity_type = 'dog_entry' AND entity_id = $1
@@ -127,6 +136,7 @@ export async function undoDogLink(entryId: number, actorId: number) {
        VALUES ('admin', $1, 'dog.unlink', 'dog_entry', $2, $3::jsonb)`,
       [String(actorId), String(entryId), JSON.stringify({ dogId: previous })],
     );
+    if (entry.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(entry.rows[0].submission_id), client);
   });
 }
 

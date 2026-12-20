@@ -30,6 +30,14 @@ export async function enqueueSheetSync(submissionPublicId: string, db: Queryable
   );
 }
 
+export async function enqueueSheetSyncIfFinalized(submissionInternalId: number, db: Queryable = getPool()) {
+  const submission = await db.query<{ public_id: string }>(
+    "SELECT public_id FROM submissions WHERE id = $1 AND intake_status = 'finalized'",
+    [submissionInternalId],
+  );
+  if (submission.rows[0]?.public_id) await enqueueSheetSync(submission.rows[0].public_id, db);
+}
+
 export async function markSubmissionSyncPending(submissionInternalId: number, db: Queryable = getPool()) {
   await db.query(
     `INSERT INTO sheet_sync_state (entity_type, entity_id, tab, status, desired_version)

@@ -481,6 +481,29 @@ describe("sheet sync audit", () => {
     assert.equal(puts.some((body) => body.includes(created.submissionId)), true);
   });
 
+  it("queues a sync when a finalized dog link changes", async () => {
+    await resetDatabase();
+    const existing = await getPool().query<{ id: string; public_id: string }>("INSERT INTO dogs DEFAULT VALUES RETURNING id::text, public_id");
+    const created = await sampleSubmission("audit-dog-link");
+    const { applyDogPlan, confirmDogLink } = await import("../../src/server/services/identity");
+    const clientRef = crypto.randomUUID();
+    const submission = await getPool().query<{ id: string }>("SELECT id::text FROM submissions WHERE public_id = $1", [created.submissionId]);
+    await applyDogPlan(Number(submission.rows[0]?.id), [
+      { clientRef, label: "Ada", claimedDogPublicId: existing.rows[0]?.public_id },
+    ]);
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE id = $1", [submission.rows[0]?.id]);
+    const entry = await getPool().query<{ id: string }>("SELECT id::text FROM dog_entries");
+    const admin = await getPool().query<{ id: string }>(
+      "INSERT INTO admin_users (email, display_name, role) VALUES ('linker-audit@example.com', 'Linker', 'admin') RETURNING id::text",
+    );
+    await confirmDogLink(Number(entry.rows[0]?.id), Number(existing.rows[0]?.id), Number(admin.rows[0]?.id));
+    const jobs = await getPool().query<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM jobs WHERE kind = 'sheets.sync' AND payload->>'submissionId' = $1",
+      [created.submissionId],
+    );
+    assert.equal(jobs.rows[0]?.count, 1);
+  });
+
   it("recovers a lost append response without a second submission row", async () => {
     await resetDatabase();
     const { upsertSubmissionRow } = await import("../../src/server/google/submit");

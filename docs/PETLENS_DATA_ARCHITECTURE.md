@@ -73,6 +73,8 @@ Finalize sets `intake_status` to `finalized`, marks the submission sheet state `
 
 Each submission stores five permission answers: research, AI development, AI training, testing, and publication. New rows are `not_provided`. The form does not collect those answers yet. The sheet writes each answer separately. `not_provided` is not a grant. Recorded answers cannot be updated or deleted. A per-video override stays in `video_permission_answers` and is not copied into the submission consent row.
 
+A dog-link confirmation, a dog-link undo, and an archive status change enqueue `sheets.sync` when the submission is already finalized. Video metadata fields and `organization_status` are not columns on the mirrored tabs, so those updates do not enqueue a sheet write. Soft delete has no portal action yet. A later sync removes a soft-deleted portal row if `deleted_at` is set.
+
 The mirror includes only finalized submissions. A portal id that is deleted, or that belongs to a draft or uploading submission, is removed from the sheet. A foreign row such as `FORM-VIDEO` is kept. A sync row is marked `synced` only when its `desired_version` is unchanged and the submission is finalized. Each sync still rewrites the mirrored tabs under one advisory lock. Incremental per-row updates, changed-record detection, and a separate periodic reconciliation job are not implemented. Google calls time out after 30 seconds. A lost append response is checked against column A before another append. A timeout does not mark the sync successful. `RESPONSES` stays unwritten. `BATCH SUBMISSIONS` is still one row per submission.
 
 ## Not in the schema

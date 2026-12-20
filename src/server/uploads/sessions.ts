@@ -6,6 +6,7 @@ import { withTransaction } from "@/server/db/tx";
 import { decryptJson, encryptJson } from "@/server/security/secret";
 import { storedObjectName } from "@/server/storage/naming";
 import { dailyByteLimit } from "@/server/services/submissions";
+import { enqueueSheetSyncIfFinalized } from "@/server/google/sync-queue";
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
 
@@ -322,29 +323,37 @@ export async function releaseArchiveBytes(submissionPublicId: string, clientFile
   );
   const id = session.rows[0]?.id;
   if (!id) return;
-  await getPool().query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
-  await getPool().query(
-    `UPDATE archives
-     SET status = 'extracted', updated_at = now()
-     FROM upload_sessions sessions
-     WHERE sessions.id = $1 AND archives.storage_object_id = sessions.storage_object_id`,
-    [id],
-  );
+  await withTransaction(async (client) => {
+    await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+    const updated = await client.query<{ submission_id: string }>(
+      `UPDATE archives
+       SET status = 'extracted', updated_at = now()
+       FROM upload_sessions sessions
+       WHERE sessions.id = $1 AND archives.storage_object_id = sessions.storage_object_id
+       RETURNING archives.submission_id::text`,
+      [id],
+    );
+    if (updated.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(updated.rows[0].submission_id), client);
+  });
 }
 
 export async function markArchiveExtractionFailed(submissionPublicId: string, clientFileKey: string) {
-  await getPool().query(
-    `UPDATE archives
-     SET status = 'failed', updated_at = now()
-     FROM upload_sessions sessions
-     JOIN submissions s ON s.id = sessions.submission_id
-     WHERE s.public_id = $1
-       AND sessions.client_file_key = $2
-       AND sessions.kind = 'archive'
-       AND archives.storage_object_id = sessions.storage_object_id
-       AND archives.status <> 'extracted'`,
-    [submissionPublicId, clientFileKey],
-  );
+  await withTransaction(async (client) => {
+    const updated = await client.query<{ submission_id: string }>(
+      `UPDATE archives
+       SET status = 'failed', updated_at = now()
+       FROM upload_sessions sessions
+       JOIN submissions s ON s.id = sessions.submission_id
+       WHERE s.public_id = $1
+         AND sessions.client_file_key = $2
+         AND sessions.kind = 'archive'
+         AND archives.storage_object_id = sessions.storage_object_id
+         AND archives.status <> 'extracted'
+       RETURNING archives.submission_id::text`,
+      [submissionPublicId, clientFileKey],
+    );
+    if (updated.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(updated.rows[0].submission_id), client);
+  });
 }
 
 export async function markUploadFailed(id: string, error: string) {
