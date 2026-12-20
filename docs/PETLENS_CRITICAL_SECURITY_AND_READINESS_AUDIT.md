@@ -10,7 +10,7 @@ This report covers local work on `cursor/sheets-sync-integrity-e680`. It is not 
 | --- | --- |
 | Branch | `cursor/sheets-sync-integrity-e680` |
 | Starting commit for this pass | `c9f949a09603bf3b63a7ddee3fe019626f53723e` |
-| Commit after this pass | `b268bc4c732c5f66fc415522a09cd9e796d9a71e` |
+| Implementation commit | `b268bc4c732c5f66fc415522a09cd9e796d9a71e` |
 | `origin/main` | `c0cdba8a2aacaebe27e18c562876fa5461e00638` |
 | Tracking | Local branch is ahead of `origin/cursor/research-requirements-e680`. This branch is not on GitHub |
 | Open pull requests | #11 open, #13 open, #8 open |
