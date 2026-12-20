@@ -10,6 +10,7 @@ This audit inspected the repository directly. Previous reports were treated as c
 | --- | --- |
 | Branch | `cursor/sheets-sync-integrity-e680` |
 | Commit at the start of this audit | `d21e9cd38b25eefedcae1b53fe6de913193ea4a4` |
+| Local commit with the audit fixes | `3ac2909870cc871bb2f34c369d7788c684bc20cf` |
 | Working tree at the start | Clean |
 | Tracking | Ahead of `origin/cursor/research-requirements-e680` by 10 commits |
 | `origin/main` | `c0cdba8a2aacaebe27e18c562876fa5461e00638` |
@@ -17,7 +18,7 @@ This audit inspected the repository directly. Previous reports were treated as c
 | Operational Google Drive | Not accessed |
 | `Data - PETLENS FORM` | Not accessed |
 
-`d21e9cd` was the current commit when the audit began. The defects below were reproduced on that commit, then fixed locally.
+`d21e9cd` was the current commit when the audit began. The defects below were reproduced on that commit, then fixed locally in `3ac2909870cc871bb2f34c369d7788c684bc20cf`. That commit was not pushed.
 
 ## 2. Previous fixes independently verified
 
