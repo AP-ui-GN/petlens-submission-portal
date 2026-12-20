@@ -175,8 +175,9 @@ async function handleJson(request: Request) {
       return NextResponse.json(response);
     }
   } catch (error) {
-    const message = error instanceof SubmissionNotSaved ? error.message : "The submission was not saved.";
-    const status = message === FINALIZED_MUTATION_MESSAGE ? 409 : message.startsWith("Consent") || message.startsWith("Usage permissions") ? 400 : 502;
+    const detail = error instanceof Error ? error.message : "";
+    const message = error instanceof SubmissionNotSaved || detail.includes("Nothing was changed") ? detail : "The submission was not saved.";
+    const status = message === FINALIZED_MUTATION_MESSAGE ? 409 : message.startsWith("Consent") || message.startsWith("Usage permissions") || message.includes("Nothing was changed") ? 400 : 502;
     return NextResponse.json(failure(message), { status });
   }
   return NextResponse.json(failure("The submission could not be read. Nothing was saved."), { status: 400 });

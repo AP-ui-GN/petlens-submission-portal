@@ -25,7 +25,7 @@ export async function enqueueJob(kind: string, payload: Record<string, unknown>,
   return Number(result.rows[0]?.id);
 }
 
-export async function claimJobs(limit = 5, leaseOwner = newLeaseOwner()) {
+export async function claimJobs(limit = 1, leaseOwner = newLeaseOwner()) {
   const result = await getPool().query<{
     id: string;
     kind: string;

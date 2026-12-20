@@ -141,9 +141,15 @@ async function reconcile(storageObjectId: number) {
 
 export async function workerOnce() {
   await recoverStuckJobs();
-  const jobs = await claimJobs(5, newLeaseOwner());
-  for (const job of jobs) await runClaimedJob(job);
-  return jobs.length;
+  let count = 0;
+  for (let index = 0; index < 5; index += 1) {
+    const jobs = await claimJobs(1, newLeaseOwner());
+    const job = jobs[0];
+    if (!job) break;
+    await runClaimedJob(job);
+    count += 1;
+  }
+  return count;
 }
 
 export async function workerLoop(input?: { once?: boolean; sleepMs?: number; signal?: AbortSignal }) {

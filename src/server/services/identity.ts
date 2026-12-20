@@ -6,6 +6,18 @@ import { isUuid } from "@/lib/ids";
 
 export type FieldStatus = "provided" | "unknown" | "not_provided" | "not_applicable";
 
+function assertProvidedValue(label: string, status: FieldStatus, value: unknown) {
+  if (status === "provided" && (value == null || value === "")) {
+    throw new Error(`The ${label} is marked provided but has no value. Nothing was changed.`);
+  }
+}
+
+async function assertKnownCode(table: "surface_types" | "gait_types" | "camera_angles", status: FieldStatus, code: string | null | undefined) {
+  if (status !== "provided" || !code) return;
+  const found = await getPool().query(`SELECT code FROM ${table} WHERE code = $1 AND is_active`, [code]);
+  if (!found.rowCount) throw new Error("The recording code is not recognized. Nothing was changed.");
+}
+
 export type DogPlan = {
   clientRef: string;
   label?: string;
@@ -27,7 +39,7 @@ export async function applyDogPlan(submissionInternalId: number, dogs: DogPlan[]
 
 async function applyDogPlanOn(client: PoolClient, submissionInternalId: number, dogs: DogPlan[]) {
     for (const dog of dogs) {
-      if (!isUuid(dog.clientRef)) continue;
+      if (!isUuid(dog.clientRef)) throw new Error("Each dog needs its own id. Nothing was changed.");
       const entryId = await upsertDogEntry(client, submissionInternalId, dog);
       if (dog.claimedDogPublicId) await recordClaim(client, entryId, dog.claimedDogPublicId);
       for (const clientFileKey of dog.files ?? []) {
@@ -49,6 +61,9 @@ async function upsertDogEntry(client: PoolClient, submissionId: number, dog: Dog
     const breedStatus = dog.breedReportedStatus ?? (dog.breedReported ? "provided" : "not_provided");
     const ageStatus = dog.ageMonthsStatus ?? (dog.ageMonths != null ? "provided" : "not_provided");
     const weightStatus = dog.weightKgStatus ?? (dog.weightKg != null ? "provided" : "not_provided");
+    assertProvidedValue("breed", breedStatus, dog.breedReported);
+    assertProvidedValue("age", ageStatus, dog.ageMonths);
+    assertProvidedValue("weight", weightStatus, dog.weightKg);
     await client.query(
       `UPDATE dog_entries SET
          researcher_label = $2, breed_reported = $3, breed_reported_status = $4,
@@ -77,6 +92,9 @@ async function upsertDogEntry(client: PoolClient, submissionId: number, dog: Dog
   const breedStatus = dog.breedReportedStatus ?? (dog.breedReported ? "provided" : "not_provided");
   const ageStatus = dog.ageMonthsStatus ?? (dog.ageMonths != null ? "provided" : "not_provided");
   const weightStatus = dog.weightKgStatus ?? (dog.weightKg != null ? "provided" : "not_provided");
+  assertProvidedValue("breed", breedStatus, dog.breedReported);
+  assertProvidedValue("age", ageStatus, dog.ageMonths);
+  assertProvidedValue("weight", weightStatus, dog.weightKg);
   const entry = await client.query<{ id: string }>(
     `INSERT INTO dog_entries (
        submission_id, dog_id, client_ref, researcher_label,
@@ -193,6 +211,10 @@ export async function updateDocumentMetadata(
   if (submission.rows[0]?.intake_status === "finalized") {
     throw new Error("This submission is finalized. Nothing was changed.");
   }
+  if (fields.categoryCode) {
+    const category = await getPool().query("SELECT code FROM document_categories WHERE code = $1 AND is_active", [fields.categoryCode]);
+    if (!category.rowCount) throw new Error("The document category is not recognized. Nothing was changed.");
+  }
   await getPool().query(
     `UPDATE documents
      SET category_code = $3, description = $4, updated_at = now()
@@ -251,6 +273,14 @@ export async function updateVideoMetadata(
   if (submission.rows[0]?.intake_status === "finalized") {
     throw new Error("This submission is finalized. Nothing was changed.");
   }
+  assertProvidedValue("recording date", recordedStatus, fields.recordedOn);
+  assertProvidedValue("surface", surfaceStatus, fields.surfaceCode);
+  assertProvidedValue("gait", gaitStatus, fields.gaitTypeCode);
+  assertProvidedValue("camera angle", angleStatus, fields.cameraAngleCode);
+  assertProvidedValue("slow motion", slowStatus, fields.isSlowMotion);
+  await assertKnownCode("surface_types", surfaceStatus, fields.surfaceCode);
+  await assertKnownCode("gait_types", gaitStatus, fields.gaitTypeCode);
+  await assertKnownCode("camera_angles", angleStatus, fields.cameraAngleCode);
   await getPool().query(
     `UPDATE videos SET
        recorded_on = $3, recorded_on_status = $4,
