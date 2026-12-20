@@ -102,11 +102,12 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
     { values },
     "PUT",
   );
-  const writtenIds = new Set(values.map((row) => row[0]));
+  const writtenKeys = new Set(values.map((row) => rowKey(tab, row)));
   const leftovers = current.slice(values.length);
   const safeToClear = leftovers.every((row) => {
-    const id = String(row[0] ?? "").trim();
-    return id === "" || writtenIds.has(id);
+    const cells = row.map((cell) => String(cell));
+    const id = String(cells[0] ?? "").trim();
+    return id === "" || retired.has(id) || writtenKeys.has(rowKey(tab, cells));
   });
   if (safeToClear && leftovers.length > 0) {
     const clearStart = values.length + 1;
@@ -206,7 +207,7 @@ async function videoRows() {
      FROM videos v
      JOIN submissions s ON s.id = v.submission_id
      LEFT JOIN storage_objects so ON so.id = v.storage_object_id
-     WHERE v.deleted_at IS NULL
+     WHERE v.deleted_at IS NULL AND s.intake_status = 'finalized'
      ORDER BY v.id`,
   );
   return [
@@ -235,7 +236,7 @@ async function documentRows() {
      FROM documents d
      JOIN submissions s ON s.id = d.submission_id
      LEFT JOIN storage_objects so ON so.id = d.storage_object_id
-     WHERE d.deleted_at IS NULL
+     WHERE d.deleted_at IS NULL AND s.intake_status = 'finalized'
      ORDER BY d.id`,
   );
   return [
@@ -256,6 +257,11 @@ async function dogInventoryRows() {
     `SELECT dogs.public_id, dogs.status, dogs.confirmed_breed, COUNT(de.id)::text AS entries
      FROM dogs
      LEFT JOIN dog_entries de ON de.dog_id = dogs.id
+     WHERE EXISTS (
+       SELECT 1 FROM dog_entries entries
+       JOIN submissions s ON s.id = entries.submission_id
+       WHERE entries.dog_id = dogs.id AND s.intake_status = 'finalized'
+     )
      GROUP BY dogs.id
      ORDER BY dogs.id`,
   );
@@ -289,6 +295,7 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
      FROM submissions s
      JOIN researchers r ON r.id = s.researcher_id
      JOIN organizations o ON o.id = s.organization_id
+     WHERE s.intake_status = 'finalized'
      ORDER BY s.id`,
   );
   for (const row of result.rows) {
@@ -323,6 +330,7 @@ async function dogRows() {
      FROM dog_entries de
      JOIN dogs ON dogs.id = de.dog_id
      JOIN submissions s ON s.id = de.submission_id
+     WHERE s.intake_status = 'finalized'
      ORDER BY de.id`,
   );
   return [
@@ -345,6 +353,7 @@ async function archiveRows() {
      FROM archives a
      JOIN submissions s ON s.id = a.submission_id
      LEFT JOIN storage_objects so ON so.id = a.storage_object_id
+     WHERE s.intake_status = 'finalized'
      ORDER BY a.id`,
   );
   return [

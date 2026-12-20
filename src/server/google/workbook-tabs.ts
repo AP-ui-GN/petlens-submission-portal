@@ -129,6 +129,7 @@ async function ownerRows() {
   const rows = await getPool().query<{ public_id: string; full_name: string; email: string; created_at: Date }>(
     `SELECT s.public_id, r.full_name, r.email, s.created_at
      FROM submissions s JOIN researchers r ON r.id = s.researcher_id
+     WHERE s.intake_status = 'finalized'
      ORDER BY s.id`,
   );
   return rows.rows.map((row) => [row.public_id, row.full_name, row.email, row.created_at.toISOString()]);
@@ -150,6 +151,7 @@ async function dogRows() {
      FROM dog_entries entries
      JOIN dogs ON dogs.id = entries.dog_id
      JOIN submissions s ON s.id = entries.submission_id
+     WHERE s.intake_status = 'finalized'
      ORDER BY entries.id`,
   );
   return rows.rows.map((row) => [
@@ -191,6 +193,7 @@ async function consentRows() {
      FROM submissions s
      JOIN consent_records records ON records.submission_id = s.id
      JOIN consent_versions versions ON versions.id = records.consent_version_id
+     WHERE s.intake_status = 'finalized'
      ORDER BY s.id`,
   );
   return rows.rows.map((row) => [
@@ -226,6 +229,7 @@ async function batchRows() {
      FROM submissions s
      JOIN organizations o ON o.id = s.organization_id
      LEFT JOIN upload_sessions u ON u.submission_id = s.id
+     WHERE s.intake_status = 'finalized'
      GROUP BY s.id, o.name
      ORDER BY s.id`,
   );

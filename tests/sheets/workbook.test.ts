@@ -9,6 +9,8 @@ describe("observed workbook tabs", () => {
   it("updates owner rows by submission id and keeps a row it does not own", async () => {
     await resetDatabase();
     const created = await sampleSubmission("workbook");
+    const { getPool } = await import("../../src/server/db/pool");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
     const puts: string[] = [];
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = String(input);

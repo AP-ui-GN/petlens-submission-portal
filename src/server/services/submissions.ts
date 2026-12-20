@@ -253,6 +253,7 @@ export async function finalizePortalSubmission(input: {
       [access.id],
     );
     const syncPending = pending.rows[0]?.status !== "synced";
+    if (syncPending) await enqueueSheetSync(input.submissionId);
     return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending, alreadyFinalized: true, ...receipt };
   }
   const stored = await getPool().query<{ stored: string }>(
@@ -261,13 +262,20 @@ export async function finalizePortalSubmission(input: {
   );
   if (Number(stored.rows[0]?.stored ?? 0) === 0) throw new SubmissionNotSaved("Nothing was saved.");
   const partial = input.failedCount > 0;
-  await recordUnprovidedPermissions(access.id);
-  await markSubmissionSyncPending(access.id);
-  await enqueueSheetSync(input.submissionId);
-  await getPool().query(
-    `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
-    [access.id, partial],
-  );
+  await withTransaction(async (client) => {
+    const locked = await client.query<{ intake_status: string }>(
+      "SELECT intake_status FROM submissions WHERE id = $1 FOR UPDATE",
+      [access.id],
+    );
+    if (locked.rows[0]?.intake_status === "finalized") return;
+    await recordUnprovidedPermissions(access.id, client);
+    await client.query(
+      `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
+      [access.id, partial],
+    );
+    await markSubmissionSyncPending(access.id, client);
+    await enqueueSheetSync(input.submissionId, client);
+  });
   return { submissionId: input.submissionId, partial, syncPending: true, alreadyFinalized: false, ...receipt };
 }
 

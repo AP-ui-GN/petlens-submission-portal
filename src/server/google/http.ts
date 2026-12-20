@@ -8,14 +8,27 @@ export async function googleJson<T>(
   method?: "POST" | "PUT" | "PATCH" | "DELETE",
   attempt = 0,
 ): Promise<T> {
-  const response = await fetchImpl(url, {
+  let response: Response;
+  try {
+    response = await fetchImpl(url, {
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers: {
       authorization: `Bearer ${token}`,
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
+    signal: AbortSignal.timeout(30_000),
+    });
+  } catch (error) {
+    if (attempt < 2) {
+      await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+      return googleJson(fetchImpl, url, token, body, method, attempt + 1);
+    }
+    const message = url.includes("sheets.googleapis.com")
+      ? "Google Sheets did not record the submission. Nothing was confirmed."
+      : "Google Drive did not accept the request. Nothing was saved.";
+    throw new SubmissionNotSaved(error instanceof Error ? message : message);
+  }
   if (method === "DELETE") {
     if (!response.ok) throw new SubmissionNotSaved("Drive did not remove the file.");
     return undefined as T;

@@ -1,10 +1,13 @@
+import type { PoolClient } from "pg";
 import { getPool } from "@/server/db/pool";
 
 const PERMISSION_KEYS = ["research", "ai_development", "ai_training", "testing", "publication"] as const;
 
-export async function recordUnprovidedPermissions(submissionId: number) {
+type Queryable = Pick<PoolClient, "query">;
+
+export async function recordUnprovidedPermissions(submissionId: number, db: Queryable = getPool()) {
   for (const key of PERMISSION_KEYS) {
-    await getPool().query(
+    await db.query(
       `INSERT INTO submission_permission_answers (submission_id, permission_key, status)
        VALUES ($1, $2, 'not_provided')
        ON CONFLICT (submission_id, permission_key) DO NOTHING`,
@@ -13,22 +16,22 @@ export async function recordUnprovidedPermissions(submissionId: number) {
   }
 }
 
-export async function enqueueSheetSync(submissionPublicId: string) {
-  const existing = await getPool().query(
+export async function enqueueSheetSync(submissionPublicId: string, db: Queryable = getPool()) {
+  const existing = await db.query(
     `SELECT id FROM jobs
      WHERE kind = 'sheets.sync' AND status = 'queued' AND payload->>'submissionId' = $1
      LIMIT 1`,
     [submissionPublicId],
   );
   if (existing.rowCount) return;
-  await getPool().query(
+  await db.query(
     `INSERT INTO jobs (kind, payload, run_after) VALUES ('sheets.sync', $1::jsonb, now())`,
     [JSON.stringify({ submissionId: submissionPublicId })],
   );
 }
 
-export async function markSubmissionSyncPending(submissionInternalId: number) {
-  await getPool().query(
+export async function markSubmissionSyncPending(submissionInternalId: number, db: Queryable = getPool()) {
+  await db.query(
     `INSERT INTO sheet_sync_state (entity_type, entity_id, tab, status, desired_version)
      VALUES ('submission', $1, 'SUBMISSIONS', 'pending', 1)
      ON CONFLICT (entity_type, entity_id, tab)

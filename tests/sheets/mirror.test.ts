@@ -13,6 +13,7 @@ describe("sheets mirror", () => {
   it("writes inventory tabs by replacement and does not append a second submission row", async () => {
     await resetDatabase();
     const created = await sampleSubmission("sheet");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
     const calls: string[] = [];
     let headerPresent = false;
     const ids: string[] = [];

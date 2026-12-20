@@ -81,6 +81,7 @@ describe("sheet sync integrity", () => {
   it("writes five independent permission answers and keeps a foreign video row", async () => {
     await resetDatabase();
     const created = await sampleSubmission("perm");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
     await getPool().query(
       `UPDATE submission_permission_answers SET status = 'unknown' WHERE submission_id = (SELECT id FROM submissions WHERE public_id = $1) AND permission_key = 'research'`,
       [created.submissionId],

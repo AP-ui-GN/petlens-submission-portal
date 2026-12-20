@@ -34,9 +34,7 @@ export async function reviewVideo(input: { videoPublicId: string; decision: "app
       [row.id],
     );
     const submission = await client.query<{ public_id: string }>("SELECT public_id FROM submissions WHERE id = $1", [row.submission_id]);
-    return { videoId: input.videoPublicId, reviewStatus: input.decision, submissionId: submission.rows[0]?.public_id ?? "" };
-  }).then(async (result) => {
-    if (result.submissionId) await enqueueSheetSync(result.submissionId);
-    return { videoId: result.videoId, reviewStatus: result.reviewStatus };
+    if (submission.rows[0]?.public_id) await enqueueSheetSync(submission.rows[0].public_id, client);
+    return { videoId: input.videoPublicId, reviewStatus: input.decision };
   });
 }
