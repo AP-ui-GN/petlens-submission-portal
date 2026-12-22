@@ -2,7 +2,40 @@
 
 Date: 21 Dec 2026, America/New_York.
 
-This verification did not use real researcher data. It did not write to Google Drive or Google Sheets. Mocked and offline results are labeled as such.
+This verification did not use real researcher data. Mocked and offline results are labeled as such.
+
+## Update: disposable environment preparation
+
+Starting commit for this update: `d315aed` on `cursor/controlled-integration-readiness-e680`.
+
+The earlier live test was blocked because disposable folder ids were missing. Those resources now exist:
+
+- Drive root named `PetLens Disposable Test Dataset`
+- Child folders `01 - Incoming Videos`, `02 - Approved Videos`, `03 - Rejected Videos`, and `04 - Test Dataset Information`
+- Spreadsheet named `PetLens Disposable Test Sheet`
+
+The ids were written only to gitignored `.env.disposable.local`. They are not recorded here. `.env.local` was not used as the test target.
+
+Read-only preflight result: `PREFLIGHT_PASSED` as `petlens.app@gmail.com`. The spreadsheet currently contains only `Sheet1`. These tabs are still missing and were not created by the preflight:
+
+- `SUBMISSIONS`
+- `OWNER DATA`
+- `DOG DATA`
+- `CONSENT`
+- `BATCH SUBMISSIONS`
+- `VIDEO INVENTORY`
+- `DOCUMENT INVENTORY`
+- `DOG INVENTORY`
+- `DOG ENTRIES`
+- `ARCHIVE INVENTORY`
+
+No video was uploaded. No sheet cell was written. Live Drive upload tests and live Sheets sync tests have not been run.
+
+Setup instructions are in `docs/PETLENS_DISPOSABLE_GOOGLE_SETUP.md`.
+
+## Earlier verification record
+
+The sections below are the earlier verification record. The disposable-environment update above supersedes the earlier statement that the disposable folders did not exist.
 
 ## 1. Starting commit and branch
 
@@ -187,6 +220,6 @@ The current local env is incomplete for a disposable test. It must not be pointe
 
 **B. Safe to merge: NO.** Live Google integration is unverified, and consent is still unapproved.
 
-**C. Safe for controlled external integration testing: NO.** The disposable root, approved, and rejected folder ids are missing, the disposable flag is unset, and no live test was run.
+**C. Safe for controlled external integration testing: NO.** The disposable folders and spreadsheet now exist and the read-only preflight passed, but no live upload or Sheets sync has been run. The disposable spreadsheet still lacks the portal tabs.
 
 **D. Safe for institutional research submissions: NO.** Consent and permission approval are missing, and live storage and synchronization have not been proven.

@@ -14,6 +14,8 @@ export async function syncInventoryTabs(config: GoogleConfig, fetchImpl: typeof 
   for (const tab of MIRROR_TABS) assertManagedTab(tab);
   const token = await requestAccessToken(config, fetchImpl);
   await assertPetLensAccount(token, fetchImpl);
+  const { assertDisposableGoogleReady } = await import("@/server/google/disposable-preflight");
+  await assertDisposableGoogleReady(fetchImpl);
   await withSessionLock(814202, async () => {
     const snapshot = await getPool().query<{ entity_type: string; entity_id: string; tab: string; desired_version: string }>(
       `SELECT entity_type, entity_id::text, tab, desired_version::text FROM sheet_sync_state WHERE status <> 'synced'`,
