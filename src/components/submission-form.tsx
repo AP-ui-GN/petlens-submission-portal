@@ -930,24 +930,39 @@ function uploadZip(submissionId: string, token: string, source: LocalFile, group
     };
     xhr.onload = () => {
       const result = JSON.parse(xhr.responseText) as { ok?: boolean; files?: { name: string; ok: boolean; fileId?: string; message?: string; kind?: LocalFile["kind"]; size?: number }[]; message?: string };
-      if (xhr.status >= 200 && xhr.status < 300 && result.files) {
-        resolve(
-          result.files.map((file) => ({
-            name: file.name,
-            ok: Boolean(file.ok && file.fileId),
-            fileId: file.fileId,
-            message: file.message,
-            kind: file.kind ?? source.kind,
-            size: file.size ?? source.size,
-          })),
-        );
+      if (!(xhr.status >= 200 && xhr.status < 300 && result.files?.some((file) => file.ok && file.fileId))) {
+        reject(new Error(result.message || "The file was not uploaded."));
         return;
       }
-      reject(new Error(result.message || "The file was not uploaded."));
+      void waitForArchiveEntries(submissionId, token, grouped).then(resolve, reject);
     };
     xhr.onerror = () => reject(new Error("The file was not uploaded."));
     xhr.send(form);
   });
+}
+
+async function waitForArchiveEntries(submissionId: string, token: string, grouped: LocalFile[]) {
+  for (let attempt = 0; attempt < 450; attempt += 1) {
+    const response = await fetch(`/api/uploads?submissionId=${encodeURIComponent(submissionId)}`, {
+      headers: { "x-petlens-upload-token": token },
+    });
+    const body = (await response.json()) as { uploads?: { clientFileKey?: string; complete?: boolean; fileId?: string | null; name?: string }[] };
+    const uploads = body.uploads ?? [];
+    const outcomes = grouped.map((item) => {
+      const stored = uploads.find((upload) => upload.clientFileKey === item.clientFileKey && upload.complete && upload.fileId);
+      return {
+        name: item.name,
+        ok: Boolean(stored),
+        fileId: stored?.fileId ?? undefined,
+        kind: item.kind,
+        size: item.size,
+        message: stored ? undefined : "Archive extraction is not finished.",
+      };
+    });
+    if (outcomes.every((item) => item.ok)) return outcomes;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error("Archive extraction is not finished.");
 }
 
 function FileQueue({

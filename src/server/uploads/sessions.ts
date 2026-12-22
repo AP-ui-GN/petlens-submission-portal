@@ -391,6 +391,8 @@ export async function listUploads(submissionId: string) {
 export function publicUpload(session: UploadSession) {
   return {
     uploadId: session.id,
+    clientFileKey: session.clientFileKey,
+    category: session.category,
     name: session.originalName,
     size: session.size,
     uploadedBytes: session.uploadedBytes,

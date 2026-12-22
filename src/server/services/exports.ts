@@ -105,39 +105,77 @@ function field(status: unknown, value: unknown) {
   return { status: status ?? "not_provided", value: status === "provided" ? value : null };
 }
 
+const CSV_HEADER = [
+  "id", "submission_id", "dog_id", "original_filename", "size_bytes", "review_status",
+  "recorded_on", "recorded_on_status", "camera_angle", "camera_angle_status", "gait_type", "gait_type_status",
+  "surface", "surface_status", "is_slow_motion", "is_slow_motion_status",
+  "breed", "age_months", "age_months_status", "weight_kg", "weight_kg_status",
+  "duration_ms", "width", "height", "fps_average", "drive_file_id",
+];
+
 export function videosToCsv(rows: Array<Record<string, unknown>>) {
-  const header = [
-    "id", "submission_id", "dog_id", "original_filename", "size_bytes", "review_status",
-    "recorded_on", "camera_angle", "gait_type", "surface", "is_slow_motion", "breed",
-    "duration_ms", "width", "height", "fps_average", "drive_file_id",
-  ];
-  const lines = [header.join(",")];
-  for (const row of rows) {
-    lines.push(
-      [
-        row.id,
-        row.submission_id,
-        row.dog_id,
-        row.original_filename,
-        row.size_bytes,
-        row.review_status,
-        (row.recorded_on as { value?: unknown } | undefined)?.value,
-        (row.camera_angle as { value?: unknown } | undefined)?.value,
-        (row.gait_type as { value?: unknown } | undefined)?.value,
-        (row.surface as { value?: unknown } | undefined)?.value,
-        (row.is_slow_motion as { value?: unknown } | undefined)?.value,
-        row.breed,
-        row.duration_ms,
-        row.width,
-        row.height,
-        row.fps_average,
-        row.drive_file_id,
-      ]
-        .map((value) => csvCell(value))
-        .join(","),
-    );
+  return [CSV_HEADER.join(","), ...rows.map((row) => csvLine(row))].join("\n");
+}
+
+function csvLine(row: Record<string, unknown>) {
+  const recorded = row.recorded_on as { status?: unknown; value?: unknown } | undefined;
+  const angle = row.camera_angle as { status?: unknown; value?: unknown } | undefined;
+  const gait = row.gait_type as { status?: unknown; value?: unknown } | undefined;
+  const surface = row.surface as { status?: unknown; value?: unknown } | undefined;
+  const slow = row.is_slow_motion as { status?: unknown; value?: unknown } | undefined;
+  const age = row.age_months as { status?: unknown; value?: unknown } | undefined;
+  const weight = row.weight_kg as { status?: unknown; value?: unknown } | undefined;
+  return [
+    row.id,
+    row.submission_id,
+    row.dog_id,
+    row.original_filename,
+    row.size_bytes,
+    row.review_status,
+    recorded?.value,
+    recorded?.status,
+    angle?.value,
+    angle?.status,
+    gait?.value,
+    gait?.status,
+    surface?.value,
+    surface?.status,
+    slow?.value,
+    slow?.status,
+    row.breed,
+    age?.value,
+    age?.status,
+    weight?.value,
+    weight?.status,
+    row.duration_ms,
+    row.width,
+    row.height,
+    row.fps_average,
+    row.drive_file_id,
+  ]
+    .map((value) => csvCell(value))
+    .join(",");
+}
+
+/** Pages through every matching video. Each page stays within the API page size. */
+export async function streamVideosCsv(
+  filter: VideoFilter,
+  includePii: boolean,
+  write: (chunk: string) => void,
+) {
+  write(`${CSV_HEADER.join(",")}\n`);
+  let cursor: string | undefined;
+  let rows = 0;
+  for (;;) {
+    const page = await listVideos({ ...filter, limit: 500, cursor }, includePii);
+    for (const row of page.data) {
+      write(`${csvLine(row as Record<string, unknown>)}\n`);
+      rows += 1;
+    }
+    if (!page.next_cursor) break;
+    cursor = page.next_cursor;
   }
-  return lines.join("\n");
+  return rows;
 }
 
 export function csvCell(value: unknown) {

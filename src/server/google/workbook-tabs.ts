@@ -76,7 +76,7 @@ async function sheetTitles(sheetId: string, token: string, fetchImpl: typeof fet
 async function writePreserving(sheetId: string, token: string, tab: TabName, expected: string[], rows: string[][], fetchImpl: typeof fetch) {
   const existing = await googleJson<{ values?: string[][] }>(
     fetchImpl,
-    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A1:Z`)}`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A1:AZ`)}`,
     token,
   );
   const current = existing.values ?? [];
@@ -94,13 +94,17 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
     return [cells];
   });
   const values = [expected, ...rows, ...preserved];
-  await googleJson(
-    fetchImpl,
-    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A1`)}?valueInputOption=RAW`,
-    token,
-    { values },
-    "PUT",
-  );
+  if (sameValues(current, values)) return;
+  for (let start = 0; start < values.length; start += 500) {
+    const chunk = values.slice(start, start + 500);
+    await googleJson(
+      fetchImpl,
+      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${start + 1}`)}?valueInputOption=RAW`,
+      token,
+      { values: chunk },
+      "PUT",
+    );
+  }
   const writtenKeys = new Set(values.map((row) => observedKey(tab, row)));
   const leftovers = current.slice(values.length);
   const safeToClear = leftovers.every((row) => {
@@ -113,7 +117,7 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
     const clearStart = values.length + 1;
     await googleJson(
       fetchImpl,
-      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${clearStart}:Z${current.length}`)}:clear`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${clearStart}:AZ${current.length}`)}:clear`,
       token,
       {},
     );
@@ -127,6 +131,14 @@ function observedKey(tab: string, row: string[]) {
 
 function sameHeader(current: string[], expected: string[]) {
   return current.length === expected.length && expected.every((cell, index) => current[index] === cell);
+}
+
+function sameValues(current: string[][], expected: string[][]) {
+  if (current.length !== expected.length) return false;
+  return expected.every((row, rowIndex) => {
+    const existing = (current[rowIndex] ?? []).map((cell) => String(cell));
+    return row.length === existing.length && row.every((cell, index) => existing[index] === cell);
+  });
 }
 
 async function rowsFor(tab: keyof typeof OBSERVED_WORKBOOK_HEADERS) {
@@ -154,10 +166,15 @@ async function dogRows() {
     age_months: number | null;
     weight_kg: string | null;
     video_id: string | null;
+    video_link: string | null;
   }>(
     `SELECT dogs.public_id AS dog_id, s.public_id AS owner_id, entries.researcher_label AS label,
             entries.breed_reported AS breed, entries.age_months, entries.weight_kg::text,
-            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.dog_entry_id = entries.id AND v.deleted_at IS NULL) AS video_id
+            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.dog_entry_id = entries.id AND v.deleted_at IS NULL) AS video_id,
+            (SELECT string_agg('https://drive.google.com/file/d/' || so.provider_object_id || '/view', ', ' ORDER BY v.id)
+               FROM videos v
+               JOIN storage_objects so ON so.id = v.storage_object_id
+              WHERE v.dog_entry_id = entries.id AND v.deleted_at IS NULL AND so.provider_object_id IS NOT NULL) AS video_link
      FROM dog_entries entries
      JOIN dogs ON dogs.id = entries.dog_id
      JOIN submissions s ON s.id = entries.submission_id
@@ -174,7 +191,7 @@ async function dogRows() {
     "",
     "",
     row.video_id ?? "",
-    "",
+    row.video_link ?? "",
   ]);
 }
 

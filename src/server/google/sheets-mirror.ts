@@ -74,17 +74,27 @@ async function spreadsheetSheets(token: string, sheetId: string, fetchImpl: type
   return (spreadsheet.sheets ?? []).map((sheet) => ({ id: sheet.properties?.sheetId, title: sheet.properties?.title ?? "" }));
 }
 
+const SHEET_WRITE_CHUNK = 500;
+
+const LEGACY_HEADERS: Record<string, string[]> = {
+  "VIDEO INVENTORY": ["Video ID", "Submission ID", "Original filename", "Review", "Drive file id", "Drive link", "SHA-256"],
+  "DOCUMENT INVENTORY": ["Document ID", "Submission ID", "Original filename", "Drive file id", "Drive link", "SHA-256"],
+  "DOG ENTRIES": ["Dog ID", "Submission ID", "Label", "Claimed Dog ID"],
+};
+
 async function replaceTab(token: string, sheetId: string, tab: string, rows: string[][], fetchImpl: typeof fetch) {
   assertManagedTab(tab);
   const existing = await googleJson<{ values?: string[][] }>(
     fetchImpl,
-    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A1:Z`)}`,
+    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A1:AZ`)}`,
     token,
   );
   const current = existing.values ?? [];
   const header = (current[0] ?? []).map((cell) => String(cell));
   const expected = rows[0] ?? [];
-  if (header.some((cell) => cell.trim()) && !sameHeader(header, expected)) {
+  const legacy = LEGACY_HEADERS[tab];
+  const upgrading = Boolean(legacy && sameHeader(header, legacy));
+  if (header.some((cell) => cell.trim()) && !sameHeader(header, expected) && !upgrading) {
     throw new SubmissionNotSaved(`The sheet tab ${tab} already has a different header. Nothing on that tab was changed.`);
   }
   const expectedIds = new Set(rows.slice(1).map((row) => rowKey(tab, row)));
@@ -96,13 +106,8 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
     return [row.map((cell) => String(cell))];
   });
   const values = [expected, ...rows.slice(1), ...preserved];
-  await googleJson(
-    fetchImpl,
-    `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A1`)}?valueInputOption=RAW`,
-    token,
-    { values },
-    "PUT",
-  );
+  if (!upgrading && sameValues(current, values)) return;
+  await writeValues(token, sheetId, tab, values, fetchImpl);
   const writtenKeys = new Set(values.map((row) => rowKey(tab, row)));
   const leftovers = current.slice(values.length);
   const safeToClear = leftovers.every((row) => {
@@ -114,15 +119,37 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
     const clearStart = values.length + 1;
     await googleJson(
       fetchImpl,
-      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${clearStart}:Z${current.length}`)}:clear`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${clearStart}:AZ${current.length}`)}:clear`,
       token,
       {},
     );
   }
 }
 
+async function writeValues(token: string, sheetId: string, tab: string, values: string[][], fetchImpl: typeof fetch) {
+  for (let start = 0; start < values.length; start += SHEET_WRITE_CHUNK) {
+    const chunk = values.slice(start, start + SHEET_WRITE_CHUNK);
+    const row = start + 1;
+    await googleJson(
+      fetchImpl,
+      `https://sheets.googleapis.com/v4/spreadsheets/${sheetId}/values/${encodeURIComponent(`${tab}!A${row}`)}?valueInputOption=RAW`,
+      token,
+      { values: chunk },
+      "PUT",
+    );
+  }
+}
+
 function sameHeader(current: string[], expected: string[]) {
   return current.length === expected.length && expected.every((cell, index) => current[index] === cell);
+}
+
+function sameValues(current: string[][], expected: string[][]) {
+  if (current.length !== expected.length) return false;
+  return expected.every((row, rowIndex) => {
+    const existing = current[rowIndex] ?? [];
+    return row.length === existing.length && row.every((cell, index) => String(existing[index] ?? "") === cell);
+  });
 }
 
 function rowKey(tab: string, row: string[]) {
@@ -169,7 +196,7 @@ async function formatReportingTabs(token: string, sheetId: string, fetchImpl: ty
 
 function formatRequests(sheet: SheetMeta, managed: boolean) {
   if (!managed || sheet.id == null) return [];
-  const columns = sheet.title === SUBMISSION_TAB ? 12 : 8;
+  const columns = sheet.title === SUBMISSION_TAB ? 12 : sheet.title === "VIDEO INVENTORY" ? 23 : sheet.title === "DOCUMENT INVENTORY" ? 9 : sheet.title === "DOG ENTRIES" ? 11 : 8;
   return [
     {
       updateSheetProperties: {
@@ -196,26 +223,71 @@ async function videoRows() {
   const result = await getPool().query<{
     public_id: string;
     submission_public_id: string;
+    dog_public_id: string | null;
     original_filename: string | null;
+    size_bytes: string | null;
     review_status: string;
+    recorded_on: Date | string | null;
+    recorded_on_status: string;
+    surface_code: string | null;
+    surface_status: string;
+    camera_angle_code: string | null;
+    camera_angle_status: string;
+    gait_type_code: string | null;
+    gait_type_status: string;
+    is_slow_motion: boolean | null;
+    is_slow_motion_status: string;
+    duration_ms: number | null;
+    width: number | null;
+    height: number | null;
+    fps_average: string | null;
     provider_object_id: string | null;
     sha256: string | null;
   }>(
-    `SELECT v.public_id, s.public_id AS submission_public_id, so.original_filename, v.review_status,
+    `SELECT v.public_id, s.public_id AS submission_public_id, dogs.public_id AS dog_public_id,
+            so.original_filename, so.size_bytes::text, v.review_status,
+            v.recorded_on, v.recorded_on_status, v.surface_code, v.surface_status,
+            v.camera_angle_code, v.camera_angle_status, v.gait_type_code, v.gait_type_status,
+            v.is_slow_motion, v.is_slow_motion_status,
+            tech.duration_ms, tech.width, tech.height, tech.fps_average::text,
             so.provider_object_id, encode(so.sha256, 'hex') AS sha256
      FROM videos v
      JOIN submissions s ON s.id = v.submission_id
+     LEFT JOIN dog_entries de ON de.id = v.dog_entry_id
+     LEFT JOIN dogs ON dogs.id = de.dog_id
      LEFT JOIN storage_objects so ON so.id = v.storage_object_id
+     LEFT JOIN video_technical_metadata tech ON tech.video_id = v.id
      WHERE v.deleted_at IS NULL AND s.intake_status = 'finalized'
      ORDER BY v.id`,
   );
   return [
-    ["Video ID", "Submission ID", "Original filename", "Review", "Drive file id", "Drive link", "SHA-256"],
+    [
+      "Video ID", "Submission ID", "Dog ID", "Original filename", "File size", "Review",
+      "Recording date", "Recording date status", "Surface", "Surface status", "Camera angle", "Camera angle status",
+      "Gait", "Gait status", "Slow motion", "Slow motion status", "Duration ms", "Width", "Height", "FPS",
+      "Drive file id", "Drive link", "SHA-256",
+    ],
     ...result.rows.map((row) => [
       row.public_id,
       row.submission_public_id,
+      row.dog_public_id ?? "",
       row.original_filename ?? "",
+      row.size_bytes ?? "",
       row.review_status,
+      row.recorded_on_status === "provided" ? dateText(row.recorded_on) : "",
+      row.recorded_on_status,
+      row.surface_status === "provided" ? row.surface_code ?? "" : "",
+      row.surface_status,
+      row.camera_angle_status === "provided" ? row.camera_angle_code ?? "" : "",
+      row.camera_angle_status,
+      row.gait_type_status === "provided" ? row.gait_type_code ?? "" : "",
+      row.gait_type_status,
+      row.is_slow_motion_status === "provided" ? String(row.is_slow_motion) : "",
+      row.is_slow_motion_status,
+      row.duration_ms == null ? "" : String(row.duration_ms),
+      row.width == null ? "" : String(row.width),
+      row.height == null ? "" : String(row.height),
+      row.fps_average ?? "",
       row.provider_object_id ?? "",
       driveLink(row.provider_object_id),
       row.sha256 ?? "",
@@ -223,15 +295,25 @@ async function videoRows() {
   ];
 }
 
+function dateText(value: Date | string | null) {
+  if (!value) return "";
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  return String(value).slice(0, 10);
+}
+
 async function documentRows() {
   const result = await getPool().query<{
     public_id: string;
     submission_public_id: string;
     original_filename: string | null;
+    category_code: string | null;
+    description: string | null;
+    size_bytes: string | null;
     provider_object_id: string | null;
     sha256: string | null;
   }>(
-    `SELECT d.public_id, s.public_id AS submission_public_id, so.original_filename, so.provider_object_id, encode(so.sha256, 'hex') AS sha256
+    `SELECT d.public_id, s.public_id AS submission_public_id, so.original_filename, d.category_code, d.description,
+            so.size_bytes::text, so.provider_object_id, encode(so.sha256, 'hex') AS sha256
      FROM documents d
      JOIN submissions s ON s.id = d.submission_id
      LEFT JOIN storage_objects so ON so.id = d.storage_object_id
@@ -239,11 +321,14 @@ async function documentRows() {
      ORDER BY d.id`,
   );
   return [
-    ["Document ID", "Submission ID", "Original filename", "Drive file id", "Drive link", "SHA-256"],
+    ["Document ID", "Submission ID", "Original filename", "Category", "Description", "File size", "Drive file id", "Drive link", "SHA-256"],
     ...result.rows.map((row) => [
       row.public_id,
       row.submission_public_id,
       row.original_filename ?? "",
+      row.category_code ?? "",
+      row.description ?? "",
+      row.size_bytes ?? "",
       row.provider_object_id ?? "",
       driveLink(row.provider_object_id),
       row.sha256 ?? "",
@@ -323,8 +408,22 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
 }
 
 async function dogRows() {
-  const result = await getPool().query<{ dog_public_id: string; submission_public_id: string; researcher_label: string | null; claimed: string | null }>(
-    `SELECT dogs.public_id AS dog_public_id, s.public_id AS submission_public_id, de.researcher_label, de.claimed_dog_public_id AS claimed
+  const result = await getPool().query<{
+    dog_public_id: string;
+    submission_public_id: string;
+    researcher_label: string | null;
+    claimed: string | null;
+    breed_reported: string | null;
+    breed_reported_status: string;
+    age_months: number | null;
+    age_months_status: string;
+    weight_kg: string | null;
+    weight_kg_status: string;
+    video_ids: string | null;
+  }>(
+    `SELECT dogs.public_id AS dog_public_id, s.public_id AS submission_public_id, de.researcher_label, de.claimed_dog_public_id AS claimed,
+            de.breed_reported, de.breed_reported_status, de.age_months, de.age_months_status, de.weight_kg::text, de.weight_kg_status,
+            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.dog_entry_id = de.id AND v.deleted_at IS NULL) AS video_ids
      FROM dog_entries de
      JOIN dogs ON dogs.id = de.dog_id
      JOIN submissions s ON s.id = de.submission_id
@@ -332,8 +431,20 @@ async function dogRows() {
      ORDER BY de.id`,
   );
   return [
-    ["Dog ID", "Submission ID", "Label", "Claimed Dog ID"],
-    ...result.rows.map((row) => [row.dog_public_id, row.submission_public_id, row.researcher_label ?? "", row.claimed ?? ""]),
+    ["Dog ID", "Submission ID", "Label", "Claimed Dog ID", "Breed", "Breed status", "Age months", "Age status", "Weight kg", "Weight status", "Video IDs"],
+    ...result.rows.map((row) => [
+      row.dog_public_id,
+      row.submission_public_id,
+      row.researcher_label ?? "",
+      row.claimed ?? "",
+      row.breed_reported_status === "provided" ? row.breed_reported ?? "" : "",
+      row.breed_reported_status,
+      row.age_months_status === "provided" && row.age_months != null ? String(row.age_months) : "",
+      row.age_months_status,
+      row.weight_kg_status === "provided" ? row.weight_kg ?? "" : "",
+      row.weight_kg_status,
+      row.video_ids ?? "",
+    ]),
   ];
 }
 

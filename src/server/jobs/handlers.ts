@@ -6,6 +6,7 @@ import { readGoogleConfig } from "@/server/google/config";
 import { probeFile, type TechnicalProbe } from "@/server/media/ffprobe";
 import { organizeReviewedVideo } from "@/server/services/organize";
 import { syncInventoryTabs } from "@/server/google/sheets-mirror";
+import { extractStoredArchive } from "@/server/submissions";
 import { getPool } from "@/server/db/pool";
 import { downloadDriveFile } from "@/server/storage/adapters/google-drive";
 import { purgeExpiredSessions } from "@/server/uploads/sessions";
@@ -23,7 +24,7 @@ export async function runClaimedJob(job: Claimed) {
     else if (job.kind === "sheets.sync") await runSheets(job.payload);
     else if (job.kind === "drive.organize") await organizeReviewedVideo(Number(job.payload.videoId));
     else if (job.kind === "video.probe") await probeVideo(Number(job.payload.videoId));
-    else if (job.kind === "archive.extract") await requireFinishedExtraction(Number(job.payload.archiveId));
+    else if (job.kind === "archive.extract") await extractStoredArchive(Number(job.payload.archiveId));
     else if (job.kind === "storage.reconcile" || job.kind === "storage.verify") await reconcile(Number(job.payload.storageObjectId));
     else throw new Error(`Unknown job ${job.kind}`);
     await finishJob(job.id, job.leaseOwner);
@@ -111,12 +112,6 @@ async function probeStoredFile(providerObjectId: string | null, rememberDirector
   const token = await requestAccessToken(config, fetch);
   await downloadDriveFile(token, providerObjectId, sample, fetch);
   return probeFile(sample);
-}
-
-async function requireFinishedExtraction(archiveId: number) {
-  const archive = await getPool().query<{ status: string }>("SELECT status FROM archives WHERE id = $1", [archiveId]);
-  if (archive.rows[0]?.status === "extracted") return;
-  throw new Error("Archive extraction has not finished. The archive was not marked extracted.");
 }
 
 async function reconcile(storageObjectId: number) {

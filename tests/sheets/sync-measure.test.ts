@@ -97,8 +97,8 @@ describe("sheet sync measurement", () => {
     assert.ok(largest > 0);
   });
 
-  it("records mocked sync cost for 1000 and 2000 video rows without calling Google", async () => {
-    for (const count of [1000, 2000]) {
+  it("records mocked sync cost for 1000, 2000, 2500, and 5000 video rows without calling Google", async () => {
+    for (const count of [1000, 2000, 2500, 5000]) {
       await resetDatabase();
       const created = await sampleSubmission(`measure-${count}`);
       for (let index = 0; index < count; index += 1) {
@@ -110,7 +110,7 @@ describe("sheet sync measurement", () => {
           category: "video",
           size: 4,
           mimeType: "video/mp4",
-          maxSubmissionBytes: 20 * 1000 * 1000,
+          maxSubmissionBytes: 40 * 1000 * 1000,
         });
       }
       await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);

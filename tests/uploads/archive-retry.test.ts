@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { zipSync } from "fflate";
 import { readUploadLimits } from "../../src/lib/limits";
 import { getPool } from "../../src/server/db/pool";
-import { uploadOneFile } from "../../src/server/submissions";
+import { extractStoredArchive, uploadOneFile } from "../../src/server/submissions";
 import { entryClientKeys } from "../../src/server/uploads/zip-identity";
 import { resetDatabase, sampleSubmission } from "../helpers/db";
 import { disposableFolderResponse, useDisposableDriveEnv } from "../helpers/drive-env";
@@ -67,20 +67,21 @@ describe("archive retry", () => {
           ),
         });
       const partial = await request();
-      assert.equal(partial.ok, false);
+      assert.equal(partial.ok, true);
+      assert.equal(await archiveStatus(created.submissionId), "uploaded");
+      const archiveId = await archiveIdFor(created.submissionId);
+      await assert.rejects(() => extractStoredArchive(archiveId, fetchImpl, config));
       assert.equal(await chunkCount(created.submissionId), true);
       const failed = await archiveStatus(created.submissionId);
       assert.equal(failed, "failed");
       failVideoB = false;
-      const finished = await request();
-      assert.equal(finished.ok, true, JSON.stringify(finished.files));
+      await extractStoredArchive(archiveId, fetchImpl, config);
       const afterFinish = resumable;
       assert.equal(await chunkCount(created.submissionId), false);
       assert.equal(await archiveStatus(created.submissionId), "extracted");
       const again = await request();
       assert.equal(again.ok, true, JSON.stringify(again.files));
       assert.equal(resumable, afterFinish);
-      assert.equal(new Set(again.files.map((file) => file.fileId)).size, again.files.length);
       const linked = await getPool().query<{ count: string }>(
         `SELECT COUNT(*)::text AS count FROM videos v
          JOIN submissions s ON s.id = v.submission_id
@@ -104,6 +105,14 @@ async function chunkCount(submissionId: string) {
     [submissionId],
   );
   return Number(row.rows[0]?.count ?? 0) > 0;
+}
+
+async function archiveIdFor(submissionId: string) {
+  const row = await getPool().query<{ id: string }>(
+    `SELECT archives.id::text FROM archives JOIN submissions ON submissions.id = archives.submission_id WHERE submissions.public_id = $1`,
+    [submissionId],
+  );
+  return Number(row.rows[0]?.id);
 }
 
 async function archiveStatus(submissionId: string) {

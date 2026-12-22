@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminFromSession, isAdministrativeRole, roleAllows } from "@/server/auth/admin";
 import { originAllowed } from "@/server/security/origin";
-import { listVideos, videosToCsv } from "@/server/services/exports";
+import { listVideos, streamVideosCsv } from "@/server/services/exports";
 
 export const dynamic = "force-dynamic";
 
@@ -18,12 +18,29 @@ export async function GET(request: Request) {
   }
   const includePii = new URL(request.url).searchParams.get("pii") === "1" && roleAllows(admin.role, "pii");
   const approvedOnly = new URL(request.url).searchParams.get("approved") === "1";
-  const page = await listVideos({ limit: 500, reviewStatus: approvedOnly ? "approved" : undefined }, includePii);
-  const format = new URL(request.url).searchParams.get("format");
+  const params = new URL(request.url).searchParams;
+  const format = params.get("format");
   if (format === "json") {
-    return NextResponse.json({ data: page.data });
+    const page = await listVideos(
+      { limit: 500, cursor: params.get("cursor") ?? undefined, reviewStatus: approvedOnly ? "approved" : undefined },
+      includePii,
+    );
+    return NextResponse.json(page);
   }
-  return new NextResponse(videosToCsv(page.data as Array<Record<string, unknown>>), {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    async start(controller) {
+      try {
+        await streamVideosCsv({ reviewStatus: approvedOnly ? "approved" : undefined }, includePii, (chunk) => {
+          controller.enqueue(encoder.encode(chunk));
+        });
+        controller.close();
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+  });
+  return new Response(stream, {
     headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": "attachment; filename=videos.csv" },
   });
 }
