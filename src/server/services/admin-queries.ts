@@ -13,12 +13,13 @@ export type SubmissionSearch = {
 export async function searchSubmissions(filter: SubmissionSearch) {
   const limit = Math.min(Math.max(filter.limit ?? 50, 1), 100);
   const result = await getPool().query(
-    `SELECT s.public_id, s.intake_status, s.created_at, r.full_name, r.email::text AS email, o.name AS organization,
+    `SELECT s.public_id, s.intake_status, s.created_at, COALESCE(consent.accepted_name, r.full_name) AS full_name, r.email::text AS email, o.name AS organization,
             (SELECT COUNT(*) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL)::int AS video_count,
             (SELECT COUNT(*) FROM documents d WHERE d.submission_id = s.id AND d.deleted_at IS NULL)::int AS document_count
      FROM submissions s
      JOIN researchers r ON r.id = s.researcher_id
      JOIN organizations o ON o.id = s.organization_id
+     LEFT JOIN consent_records consent ON consent.submission_id = s.id
      WHERE ($1::text IS NULL OR s.intake_status = $1)
        AND ($2::text IS NULL OR o.name ILIKE '%' || $2 || '%')
        AND ($3::timestamptz IS NULL OR s.created_at >= $3::timestamptz)
@@ -28,6 +29,7 @@ export async function searchSubmissions(filter: SubmissionSearch) {
          OR s.public_id ILIKE '%' || $5 || '%'
          OR r.email::text ILIKE '%' || $5 || '%'
          OR r.full_name ILIKE '%' || $5 || '%'
+         OR consent.accepted_name ILIKE '%' || $5 || '%'
          OR o.name ILIKE '%' || $5 || '%'
          OR EXISTS (SELECT 1 FROM videos v WHERE v.submission_id = s.id AND v.public_id ILIKE '%' || $5 || '%')
          OR EXISTS (SELECT 1 FROM documents d WHERE d.submission_id = s.id AND d.public_id ILIKE '%' || $5 || '%')
@@ -49,7 +51,7 @@ export async function searchSubmissions(filter: SubmissionSearch) {
 export async function submissionDetail(publicId: string) {
   const submission = await getPool().query(
     `SELECT s.public_id, s.intake_status, s.created_at, s.notes, s.field_of_research, s.research_details,
-            r.full_name, r.email::text AS email, o.name AS organization,
+            COALESCE(c.accepted_name, r.full_name) AS full_name, r.email::text AS email, o.name AS organization,
             c.accepted_at, cv.version_label,
             (SELECT COUNT(*) FROM usage_permission_types
               WHERE is_active AND disposition IN ('granted', 'denied', 'limited') AND code !~* '^(placeholder|example)')::int AS configured_permissions

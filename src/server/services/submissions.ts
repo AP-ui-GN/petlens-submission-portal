@@ -43,15 +43,40 @@ export async function createResearchSubmission(input: CreateInput) {
     return await withTransaction((client) => insertSubmission(client, input, consent.bodyText));
   } catch (error) {
     if (isUniqueViolation(error)) {
-      const existing = await getPool().query<{ public_id: string }>(
-        "SELECT public_id FROM submissions WHERE idempotency_key = $1",
-        [input.idempotencyKey],
-      );
-      const publicId = existing.rows[0]?.public_id;
-      if (publicId) return { submissionId: publicId, uploadToken: null as string | null, alreadyExisted: true };
+      const resumed = await withTransaction((client) => resumeExistingSubmission(client, input));
+      if (resumed) return resumed;
     }
     throw error;
   }
+}
+
+async function resumeExistingSubmission(client: PoolClient, input: CreateInput) {
+  const existing = await client.query<{ public_id: string; intake_status: string; email: string }>(
+    `SELECT s.public_id, s.intake_status, r.email::text AS email
+     FROM submissions s
+     JOIN researchers r ON r.id = s.researcher_id
+     WHERE s.idempotency_key = $1
+     FOR UPDATE OF s`,
+    [input.idempotencyKey],
+  );
+  const row = existing.rows[0];
+  if (!row) return null;
+  const sameResearcher = row.email.trim().toLowerCase() === input.email.trim().toLowerCase();
+  const mutable = row.intake_status === "draft" || row.intake_status === "uploading";
+  if (!sameResearcher || !mutable) {
+    return { submissionId: row.public_id, uploadToken: null as string | null, alreadyExisted: true };
+  }
+  const issued = newSecretToken();
+  await client.query("UPDATE submissions SET access_token_hash = $2, updated_at = now() WHERE public_id = $1", [
+    row.public_id,
+    issued.hash,
+  ]);
+  await client.query(
+    `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, after)
+     VALUES ('researcher', $1, 'submission.token_reissue', 'submission', $2, $3::jsonb)`,
+    [input.email, row.public_id, JSON.stringify({ reason: "create_repeated" })],
+  );
+  return { submissionId: row.public_id, uploadToken: issued.token, alreadyExisted: true };
 }
 
 async function insertSubmission(
@@ -63,7 +88,8 @@ async function insertSubmission(
     input.idempotencyKey,
   ]);
   if (existing.rows[0]) {
-    return { submissionId: existing.rows[0].public_id, uploadToken: null as string | null, alreadyExisted: true };
+    const resumed = await resumeExistingSubmission(client, input);
+    if (resumed) return resumed;
   }
   const recent = await client.query<{ count: string }>(
     `SELECT COUNT(*)::text AS count
@@ -238,8 +264,10 @@ export async function finalizePortalSubmission(input: {
   );
   const counts = await getPool().query<{ videos: string; documents: string; archives: string; drive_files: string }>(
     `SELECT
-       (SELECT COUNT(*) FROM videos WHERE submission_id = $1 AND deleted_at IS NULL)::text AS videos,
-       (SELECT COUNT(*) FROM documents WHERE submission_id = $1 AND deleted_at IS NULL)::text AS documents,
+       (SELECT COUNT(*) FROM videos v JOIN storage_objects so ON so.id = v.storage_object_id
+         WHERE v.submission_id = $1 AND v.deleted_at IS NULL AND so.status IN ('stored', 'verified'))::text AS videos,
+       (SELECT COUNT(*) FROM documents d JOIN storage_objects so ON so.id = d.storage_object_id
+         WHERE d.submission_id = $1 AND d.deleted_at IS NULL AND so.status IN ('stored', 'verified'))::text AS documents,
        (SELECT COUNT(*) FROM archives WHERE submission_id = $1)::text AS archives,
        (SELECT COUNT(*) FROM storage_objects so JOIN storage_containers c ON c.id = so.container_id
          WHERE c.submission_id = $1 AND so.provider_object_id IS NOT NULL AND so.provider_object_id NOT LIKE 'local-%')::text AS drive_files`,
@@ -283,11 +311,33 @@ export async function finalizePortalSubmission(input: {
       [access.id],
     );
     if (locked.rows[0]?.intake_status === "finalized") return;
+    const openUpload = await client.query<{ id: string; planned_size: string }>(
+      `SELECT id, planned_size::text FROM upload_sessions
+       WHERE submission_id = $1 AND status IN ('reserved', 'uploading', 'finalizing')
+       FOR UPDATE`,
+      [access.id],
+    );
+    if (openUpload.rowCount && !partial) {
+      throw new SubmissionNotSaved("An upload is still in progress. Nothing was changed.");
+    }
+    for (const session of openUpload.rows) {
+      await client.query("UPDATE upload_sessions SET status = 'aborted', updated_at = now() WHERE id = $1", [session.id]);
+      await client.query(
+        "UPDATE submissions SET reserved_bytes = GREATEST(reserved_bytes - $2, 0) WHERE id = $1",
+        [access.id, Number(session.planned_size)],
+      );
+    }
+    const incomplete = await client.query(
+      `SELECT 1 FROM upload_sessions
+       WHERE submission_id = $1 AND status IN ('failed', 'aborted', 'expired')
+       LIMIT 1`,
+      [access.id],
+    );
     if (input.dogs) await applyDogPlan(access.id, input.dogs, client);
     await recordUnprovidedPermissions(access.id, client);
     await client.query(
       `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
-      [access.id, partial],
+      [access.id, partial || Boolean(incomplete.rowCount)],
     );
     await markSubmissionSyncPending(access.id, client);
     await enqueueSheetSync(input.submissionId, client);

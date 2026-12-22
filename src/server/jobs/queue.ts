@@ -43,7 +43,11 @@ export async function claimJobs(limit = 1, leaseOwner = newLeaseOwner()) {
      WHERE id IN (
        SELECT id FROM jobs
        WHERE status = 'queued' AND run_after <= now()
-       ORDER BY id
+       ORDER BY CASE kind
+         WHEN 'archive.extract' THEN 0
+         WHEN 'sheets.sync' THEN 1
+         ELSE 2
+       END, id
        FOR UPDATE SKIP LOCKED
        LIMIT $1
      )

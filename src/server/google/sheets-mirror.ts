@@ -7,6 +7,7 @@ import { portalOwnedKeys } from "@/server/google/sheet-ownership";
 import { syncObservedWorkbook } from "@/server/google/workbook-tabs";
 import { withSessionLock } from "@/server/db/lock";
 import { getPool } from "@/server/db/pool";
+import { ensureSheetRows } from "@/server/google/sheet-grid";
 
 const MIRROR_TABS = INVENTORY_TABS;
 
@@ -129,6 +130,7 @@ async function replaceTab(token: string, sheetId: string, tab: string, rows: str
 }
 
 async function writeValues(token: string, sheetId: string, tab: string, values: string[][], fetchImpl: typeof fetch) {
+  await ensureSheetRows(token, sheetId, tab, values.length, fetchImpl);
   for (let start = 0; start < values.length; start += SHEET_WRITE_CHUNK) {
     const chunk = values.slice(start, start + SHEET_WRITE_CHUNK);
     const row = start + 1;
@@ -260,6 +262,7 @@ async function videoRows() {
      LEFT JOIN storage_objects so ON so.id = v.storage_object_id
      LEFT JOIN video_technical_metadata tech ON tech.video_id = v.id
      WHERE v.deleted_at IS NULL AND s.intake_status = 'finalized'
+       AND so.status IN ('stored', 'verified')
      ORDER BY v.id`,
   );
   return [
@@ -320,6 +323,7 @@ async function documentRows() {
      JOIN submissions s ON s.id = d.submission_id
      LEFT JOIN storage_objects so ON so.id = d.storage_object_id
      WHERE d.deleted_at IS NULL AND s.intake_status = 'finalized'
+       AND so.status IN ('stored', 'verified')
      ORDER BY d.id`,
   );
   return [
@@ -370,14 +374,17 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
     documents: string;
     folder_id: string | null;
   }>(
-    `SELECT s.public_id, r.full_name, r.email::text AS email, o.name AS organization, s.field_of_research, s.research_details, s.notes,
+    `SELECT s.public_id, COALESCE(consent.accepted_name, r.full_name) AS full_name, r.email::text AS email, o.name AS organization, s.field_of_research, s.research_details, s.notes,
             s.created_at, s.intake_status, s.is_partial,
-            (SELECT COUNT(*) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL)::text AS videos,
-            (SELECT COUNT(*) FROM documents d WHERE d.submission_id = s.id AND d.deleted_at IS NULL)::text AS documents,
+            (SELECT COUNT(*) FROM videos v JOIN storage_objects so ON so.id = v.storage_object_id
+              WHERE v.submission_id = s.id AND v.deleted_at IS NULL AND so.status IN ('stored', 'verified'))::text AS videos,
+            (SELECT COUNT(*) FROM documents d JOIN storage_objects so ON so.id = d.storage_object_id
+              WHERE d.submission_id = s.id AND d.deleted_at IS NULL AND so.status IN ('stored', 'verified'))::text AS documents,
             (SELECT provider_container_id FROM storage_containers c WHERE c.submission_id = s.id AND c.kind = 'root') AS folder_id
      FROM submissions s
      JOIN researchers r ON r.id = s.researcher_id
      JOIN organizations o ON o.id = s.organization_id
+     LEFT JOIN consent_records consent ON consent.submission_id = s.id
      WHERE s.intake_status = 'finalized'
      ORDER BY s.id`,
   );
@@ -425,7 +432,9 @@ async function dogRows() {
   }>(
     `SELECT dogs.public_id AS dog_public_id, s.public_id AS submission_public_id, de.researcher_label, de.claimed_dog_public_id AS claimed,
             de.breed_reported, de.breed_reported_status, de.age_months, de.age_months_status, de.weight_kg::text, de.weight_kg_status,
-            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.dog_entry_id = de.id AND v.deleted_at IS NULL) AS video_ids
+            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v
+              JOIN storage_objects so ON so.id = v.storage_object_id
+              WHERE v.dog_entry_id = de.id AND v.deleted_at IS NULL AND so.status IN ('stored', 'verified')) AS video_ids
      FROM dog_entries de
      JOIN dogs ON dogs.id = de.dog_id
      JOIN submissions s ON s.id = de.submission_id

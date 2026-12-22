@@ -98,14 +98,32 @@ describe("finalized submission freeze", () => {
       }),
     ]);
     const status = await getPool().query<{ intake_status: string }>("SELECT intake_status FROM submissions WHERE public_id = $1", [created.submissionId]);
-    assert.equal(status.rows[0]?.intake_status, "finalized");
+    const finalizeResult = raced[0];
     const reserve = raced[1];
     if (reserve?.status === "fulfilled") {
+      assert.equal(finalizeResult?.status, "rejected");
+      assert.notEqual(status.rows[0]?.intake_status, "finalized");
       const videos = await getPool().query<{ count: number }>("SELECT COUNT(*)::int AS count FROM videos");
       assert.equal(videos.rows[0]?.count, 2);
+    } else {
+      assert.equal(finalizeResult?.status, "fulfilled");
+      assert.equal(status.rows[0]?.intake_status, "finalized");
     }
-    const again = await getPool().query<{ intake_status: string }>("SELECT intake_status FROM submissions WHERE public_id = $1", [created.submissionId]);
-    assert.equal(again.rows[0]?.intake_status, "finalized");
+    if (status.rows[0]?.intake_status === "finalized") {
+      await assert.rejects(
+        () => reserveUpload({
+          submissionId: created.submissionId,
+          clientFileKey: crypto.randomUUID(),
+          name: "after.mp4",
+          relativePath: "after.mp4",
+          category: "video",
+          size: 4,
+          mimeType: "video/mp4",
+          maxSubmissionBytes: 1000,
+        }),
+        new RegExp(FINALIZED_MUTATION_MESSAGE),
+      );
+    }
   });
 
   it("keeps a finalized submission on the research mirror after a rejected upload", async () => {

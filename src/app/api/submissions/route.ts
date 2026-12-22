@@ -91,7 +91,7 @@ async function handleJson(request: Request) {
         consentAccepted: true,
         consentBodySha256,
       });
-      if (config && !created.alreadyExisted) await prepareDriveTree(config, created.submissionId);
+      if (config) await prepareDriveTree(config, created.submissionId);
       const response: SubmitResponse = {
         ok: true,
         saved: false,

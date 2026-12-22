@@ -25,10 +25,11 @@ export async function listVideos(filter: VideoFilter, includePii: boolean) {
             v.is_slow_motion, v.is_slow_motion_status, v.usage_permission_code, v.usage_permission_status,
             de.breed_reported, de.age_months, de.age_months_status, de.weight_kg, de.weight_kg_status,
             tech.duration_ms, tech.width, tech.height, tech.fps_average, so.provider_object_id,
-            r.email, r.full_name
+            r.email, COALESCE(consent.accepted_name, r.full_name) AS full_name
      FROM videos v
      JOIN submissions s ON s.id = v.submission_id
      JOIN researchers r ON r.id = s.researcher_id
+     LEFT JOIN consent_records consent ON consent.submission_id = s.id
      LEFT JOIN dog_entries de ON de.id = v.dog_entry_id
      LEFT JOIN dogs ON dogs.id = de.dog_id
      LEFT JOIN storage_objects so ON so.id = v.storage_object_id

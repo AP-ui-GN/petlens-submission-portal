@@ -21,6 +21,7 @@ describe("sheet sync measurement", () => {
         maxSubmissionBytes: 1000 * 1000,
       });
     }
+    await getPool().query("UPDATE storage_objects SET status = 'stored', provider_object_id = 'measure-' || id WHERE status = 'pending'");
     await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
     let calls = 0;
     let largest = 0;
@@ -68,6 +69,7 @@ describe("sheet sync measurement", () => {
         maxSubmissionBytes: 10 * 1000 * 1000,
       });
     }
+    await getPool().query("UPDATE storage_objects SET status = 'stored', provider_object_id = 'measure-' || id WHERE status = 'pending'");
     await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
     let calls = 0;
     let largest = 0;
@@ -113,6 +115,7 @@ describe("sheet sync measurement", () => {
           maxSubmissionBytes: 40 * 1000 * 1000,
         });
       }
+      await getPool().query("UPDATE storage_objects SET status = 'stored', provider_object_id = 'measure-' || id WHERE status = 'pending'");
       await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
       let calls = 0;
       let largest = 0;

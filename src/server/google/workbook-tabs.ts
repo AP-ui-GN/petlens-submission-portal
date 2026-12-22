@@ -3,6 +3,7 @@ import { SubmissionNotSaved } from "@/server/google/errors";
 import { googleJson } from "@/server/google/http";
 import { getPool } from "@/server/db/pool";
 import { portalOwnedKeys } from "@/server/google/sheet-ownership";
+import { ensureSheetRows } from "@/server/google/sheet-grid";
 
 /** Headers read from Data - PETLENS FORM on 16 Dec 2026. A different header is refused. */
 export const OBSERVED_WORKBOOK_HEADERS = {
@@ -95,6 +96,7 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
   });
   const values = [expected, ...rows, ...preserved];
   if (sameValues(current, values)) return;
+  await ensureSheetRows(token, sheetId, tab, values.length, fetchImpl);
   for (let start = 0; start < values.length; start += 500) {
     const chunk = values.slice(start, start + 500);
     await googleJson(
@@ -149,8 +151,10 @@ async function rowsFor(tab: keyof typeof OBSERVED_WORKBOOK_HEADERS) {
 
 async function ownerRows() {
   const rows = await getPool().query<{ public_id: string; full_name: string; email: string; created_at: Date }>(
-    `SELECT s.public_id, r.full_name, r.email, s.created_at
-     FROM submissions s JOIN researchers r ON r.id = s.researcher_id
+    `SELECT s.public_id, COALESCE(consent.accepted_name, r.full_name) AS full_name, r.email, s.created_at
+     FROM submissions s
+     JOIN researchers r ON r.id = s.researcher_id
+     LEFT JOIN consent_records consent ON consent.submission_id = s.id
      WHERE s.intake_status = 'finalized'
      ORDER BY s.id`,
   );
@@ -170,7 +174,9 @@ async function dogRows() {
   }>(
     `SELECT dogs.public_id AS dog_id, s.public_id AS owner_id, entries.researcher_label AS label,
             entries.breed_reported AS breed, entries.age_months, entries.weight_kg::text,
-            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.dog_entry_id = entries.id AND v.deleted_at IS NULL) AS video_id,
+            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v
+              JOIN storage_objects stored ON stored.id = v.storage_object_id
+              WHERE v.dog_entry_id = entries.id AND v.deleted_at IS NULL AND stored.status IN ('stored', 'verified')) AS video_id,
             (SELECT string_agg('https://drive.google.com/file/d/' || so.provider_object_id || '/view', ', ' ORDER BY v.id)
                FROM videos v
                JOIN storage_objects so ON so.id = v.storage_object_id
@@ -211,7 +217,9 @@ async function consentRows() {
   }>(
     `SELECT s.public_id, records.accepted_at, versions.version_label,
             (SELECT string_agg(dogs.public_id, ', ' ORDER BY entries.id) FROM dog_entries entries JOIN dogs ON dogs.id = entries.dog_id WHERE entries.submission_id = s.id) AS dog_ids,
-            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v WHERE v.submission_id = s.id AND v.deleted_at IS NULL) AS video_ids,
+            (SELECT string_agg(v.public_id, ', ' ORDER BY v.id) FROM videos v
+              JOIN storage_objects stored ON stored.id = v.storage_object_id
+              WHERE v.submission_id = s.id AND v.deleted_at IS NULL AND stored.status IN ('stored', 'verified')) AS video_ids,
             COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'research'), 'not_provided') AS research,
             COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'ai_development'), 'not_provided') AS ai_development,
             COALESCE((SELECT CASE WHEN a.status = 'provided' THEN a.permission_code ELSE a.status END FROM submission_permission_answers a WHERE a.submission_id = s.id AND a.permission_key = 'ai_training'), 'not_provided') AS ai_training,

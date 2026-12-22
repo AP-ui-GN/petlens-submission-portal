@@ -71,6 +71,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [documentMeta, setDocumentMeta] = useState<Record<string, DocumentMeta>>({});
   const [catalog, setCatalog] = useState<Catalog>({ surfaces: [], cameraAngles: [], gaitTypes: [], documentCategories: [] });
   const [pending, setPending] = useState(false);
+  const [awaitingPartial, setAwaitingPartial] = useState(false);
   const submissionRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
   const idempotencyRef = useRef<string | null>(null);
@@ -175,6 +176,23 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     await sendPending(sourceKey, key);
   }
 
+  async function recordSavedFiles() {
+    setNotice(null);
+    setPending(true);
+    try {
+      const failed = filesRef.current.filter((item) => item.status === "failed").length;
+      const saved = await finalize(failed);
+      if (!saved) return;
+      setAwaitingPartial(false);
+      setReceipt(saved);
+      setConfirmedId(saved.submissionId);
+    } catch (error) {
+      setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function sendPending(onlySource?: string, retryKey?: string) {
     setNotice(null);
     const parsedNotes = notesSchema.safeParse(notes);
@@ -211,12 +229,14 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
         setNotice(failed[0]?.error ?? "Nothing was saved.");
         return;
       }
-      const saved = await finalize(failed.length);
-      if (!saved) return;
-      if (saved.partial || failed.length > 0) {
-        setNotice(`Submission ${saved.submissionId} is recorded and is awaiting review. Completed files were kept. Retry the files that failed.`);
+      if (failed.length > 0) {
+        setAwaitingPartial(stored.length > 0);
+        setNotice("Some files were not saved. Retry those files. The submission stays open until every selected file is saved, or until you record only the files that were saved.");
         return;
       }
+      const saved = await finalize(0);
+      if (!saved) return;
+      setAwaitingPartial(false);
       setReceipt(saved);
       setConfirmedId(saved.submissionId);
     } catch (error) {
@@ -636,6 +656,16 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
               <Button type="button" onClick={submit} disabled={pending || opening}>
                 {pending ? "Submitting" : "Submit Research Data"}
               </Button>
+              {awaitingPartial ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pending || opening}
+                  onClick={() => void recordSavedFiles()}
+                >
+                  Record the files that were saved
+                </Button>
+              ) : null}
             </div>
           </div>
         </section>

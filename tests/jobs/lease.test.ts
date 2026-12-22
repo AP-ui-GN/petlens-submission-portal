@@ -48,6 +48,15 @@ describe("job leases", () => {
     assert.equal(owned.rows[0]?.lease_owner, "worker-b");
   });
 
+  it("claims archive extraction and sheet sync before a backlog of probes", async () => {
+    await resetDatabase();
+    await getPool().query("INSERT INTO jobs (kind, payload) VALUES ('video.probe', '{}'), ('sheets.sync', '{}'), ('archive.extract', '{}')");
+    const first = await claimJobs(1, "worker-a");
+    const second = await claimJobs(1, "worker-b");
+    assert.equal(first[0]?.kind, "archive.extract");
+    assert.equal(second[0]?.kind, "sheets.sync");
+  });
+
   it("lets only one worker claim the same queued job", async () => {
     await resetDatabase();
     await getPool().query("INSERT INTO jobs (kind, payload) VALUES ('sheets.sync', '{}')");

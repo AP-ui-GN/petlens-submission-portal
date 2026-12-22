@@ -24,7 +24,8 @@ describe("submission foundation", () => {
     assert.match(first.submissionId, /^PL-\d{4}-\d{4,}$/);
     assert.equal(second.submissionId, first.submissionId);
     assert.equal(typeof first.uploadToken, "string");
-    assert.equal(second.uploadToken, null);
+    assert.equal(typeof second.uploadToken, "string");
+    assert.notEqual(second.uploadToken, first.uploadToken);
     const consents = await getPool().query("SELECT accepted_at FROM consent_records");
     assert.equal(consents.rowCount, 1);
     assert.ok(consents.rows[0]?.accepted_at);
