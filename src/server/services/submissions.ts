@@ -272,7 +272,7 @@ export async function finalizePortalSubmission(input: {
   );
   if (Number(stored.rows[0]?.stored ?? 0) === 0) throw new SubmissionNotSaved("Nothing was saved.");
   const pendingArchive = await getPool().query<{ status: string }>(
-    "SELECT status FROM archives WHERE submission_id = $1 AND status <> 'extracted'",
+    "SELECT status FROM archives WHERE submission_id = $1 AND status NOT IN ('extracted', 'rejected')",
     [access.id],
   );
   if (pendingArchive.rowCount) throw new SubmissionNotSaved("Archive extraction is not finished. Nothing was changed.");

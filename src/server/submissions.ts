@@ -124,7 +124,8 @@ async function containerMap(submissionInternalId: number) {
   return map;
 }
 
-async function storeLocally(received: { sessionId: string; filename: string; fields: Record<string, string> }, _limits: UploadLimits) {
+async function storeLocally(received: { sessionId: string; filename: string; fields: Record<string, string> }, limits: UploadLimits) {
+  void limits;
   const submissionId = received.fields.submissionId?.trim() ?? "";
   const directory = await mkdtemp(path.join(tmpdir(), "petlens-local-"));
   try {
@@ -142,6 +143,7 @@ async function storeLocally(received: { sessionId: string; filename: string; fie
       return { submissionId, ok: true, files: [{ name, ok: true, fileId: `local-${received.sessionId}`, kind: classified.kind, size }] };
     }
     if (!(await fileStartsWithZipMagic(cached))) {
+      await rejectStoredArchive(submissionId, received.fields.clientFileKey);
       return { submissionId, ok: false, files: [{ name, ok: false, message: "This file is not a valid ZIP archive." }] };
     }
     const queued = await queueArchiveExtraction(submissionId, received.fields.clientFileKey, received.fields.entries);
@@ -229,6 +231,17 @@ async function storeArchive(
   } catch (error) {
     return [{ name: archiveName, ok: false, message: fileError(error, archiveName) }];
   }
+}
+
+async function rejectStoredArchive(submissionId: string, clientFileKey: string | undefined) {
+  if (!clientFileKey) return;
+  await getPool().query(
+    `UPDATE archives
+     SET status = 'rejected', rejection_reason = 'This file is not a valid ZIP archive.', updated_at = now()
+     FROM submissions s
+     WHERE archives.submission_id = s.id AND s.public_id = $1 AND archives.client_file_key = $2 AND archives.status <> 'extracted'`,
+    [submissionId, clientFileKey],
+  );
 }
 
 async function queueArchiveExtraction(submissionId: string, clientFileKey: string | undefined, entries: string | undefined) {

@@ -24,7 +24,18 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, message: "The submission id is missing." }, { status: 400 });
   }
   const uploads = await listUploads(submissionId);
-  return NextResponse.json({ ok: true, uploads: uploads.map(publicUpload) });
+  const archives = await getPool().query<{ client_file_key: string; status: string; rejection_reason: string | null }>(
+    `SELECT archives.client_file_key, archives.status, archives.rejection_reason
+     FROM archives JOIN submissions ON submissions.id = archives.submission_id
+     WHERE submissions.public_id = $1
+     ORDER BY archives.id`,
+    [submissionId],
+  );
+  return NextResponse.json({
+    ok: true,
+    uploads: uploads.map(publicUpload),
+    archives: archives.rows.map((row) => ({ clientFileKey: row.client_file_key, status: row.status, message: row.rejection_reason })),
+  });
 }
 
 export async function POST(request: Request) {

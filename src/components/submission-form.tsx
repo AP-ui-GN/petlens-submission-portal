@@ -946,7 +946,12 @@ async function waitForArchiveEntries(submissionId: string, token: string, groupe
     const response = await fetch(`/api/uploads?submissionId=${encodeURIComponent(submissionId)}`, {
       headers: { "x-petlens-upload-token": token },
     });
-    const body = (await response.json()) as { uploads?: { clientFileKey?: string; complete?: boolean; fileId?: string | null; name?: string }[] };
+    const body = (await response.json()) as {
+      uploads?: { clientFileKey?: string; complete?: boolean; fileId?: string | null; name?: string }[];
+      archives?: { status?: string; message?: string | null }[];
+    };
+    const failed = body.archives?.find((archive) => archive.status === "failed" || archive.status === "rejected");
+    if (failed) throw new Error(failed.message || "Archive extraction failed.");
     const uploads = body.uploads ?? [];
     const outcomes = grouped.map((item) => {
       const stored = uploads.find((upload) => upload.clientFileKey === item.clientFileKey && upload.complete && upload.fileId);
