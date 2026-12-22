@@ -209,6 +209,7 @@ async function storeArchive(
   context: { submissionId: string; clientFileKey?: string; entries?: string },
 ): Promise<FileOutcome[]> {
   if (!(await fileStartsWithZipMagic(zipPath))) {
+    await rejectStoredArchive(context.submissionId, context.clientFileKey);
     return [{ name: archiveName, ok: false, message: "This file is not a valid ZIP archive." }];
   }
   void videosFolderId;

@@ -29,9 +29,63 @@ Read-only preflight result: `PREFLIGHT_PASSED` as `petlens.app@gmail.com`. The s
 - `DOG ENTRIES`
 - `ARCHIVE INVENTORY`
 
-No video was uploaded. No sheet cell was written. Live Drive upload tests and live Sheets sync tests have not been run.
-
 Setup instructions are in `docs/PETLENS_DISPOSABLE_GOOGLE_SETUP.md`.
+
+## Update: first live Google integration test
+
+Starting commit: `127f70a`. Live work used only `.env.disposable.local`. Preflight passed before the write phases as `petlens.app@gmail.com`, root `PetLens Disposable Test Dataset`, spreadsheet `PetLens Disposable Test Sheet`.
+
+### Live Google results
+
+Spreadsheet tabs created with the application headers: `SUBMISSIONS`, `OWNER DATA`, `DOG DATA`, `DOG INVENTORY`, `VIDEO INVENTORY`, `DOCUMENT INVENTORY`, `DOG ENTRIES`, `CONSENT`, `BATCH SUBMISSIONS`, `ARCHIVE INVENTORY`. `Sheet1` was left in place. `RESPONSES` was not created, because the portal never writes that tab.
+
+Drive uploads used synthetic files only:
+
+- One MP4, three MP4s, and two files both named `same.mp4` received different Drive file ids.
+- A resumable upload returned `more` after the first chunk and completed after resume.
+- An invalid ZIP was rejected.
+- A valid ZIP was stored, extracted by the worker, and marked `extracted`.
+- 11 stored files for the synthetic submission were found under the disposable submission folder, and each Drive file id matched PostgreSQL.
+
+Sheets sync wrote the finalized synthetic submission. After worker sync jobs finished:
+
+- 5 submission rows, all unique.
+- 48 video rows, matching 48 finalized PostgreSQL videos.
+- Every finalized video Drive file id matched the sheet.
+- `PL-2026-0004` has two dogs, unknown breed status on the first dog, and consent version `placeholder-not-for-production` with all five permissions `not_provided`.
+
+The data model stores one researcher per submission. A second owner record was not created. The camera-angle catalog contains `side` and `front` only, so `rear` was not invented.
+
+### Failures found and fixed during the live test
+
+- An invalid ZIP on the Drive upload path left the archive `uploaded`, which blocked finalization. The archive is now marked `rejected`.
+- Sheets returned HTTP 429 for read quota. The client retried too quickly. A 429 now waits 15 seconds and retries.
+- The first live attempt used synthetic bytes that were not real MP4 files. Those 9 probes failed. Later uploads used ffmpeg-generated MP4 files, and 54 probes succeeded.
+
+A forced Google outage was not induced. Recovery was tested by interrupting a resumable upload, retrying sync, and reclaiming an expired sync lease. Repeated sync did not duplicate the submission row.
+
+### Live measurements
+
+| Videos | Upload time | Sheets sync time |
+| --- | --- | --- |
+| 1 | 3,133 ms | 3,183 ms |
+| 3 | 6,769 ms | 3,220 ms |
+| 10 | 19,546 ms | 3,389 ms |
+| 25 | 46,857 ms | 3,431 ms |
+
+The successful live run recorded 1,105 HTTP calls, including preflight, uploads, probes, and syncs. Heap use was about 20 MB. 5,000 live uploads were not attempted. Earlier 100 to 5,000 figures remain mocked only.
+
+### Local automated tests
+
+`npm test`: 153 passed, 0 failed. Those tests are not live Google results.
+
+### Remaining limits
+
+- Consent is still `placeholder-not-for-production`.
+- Permission answers remain `not_provided`.
+- Institutional intake stays closed.
+- `RESPONSES` is not a portal write target.
+- One submission still has one researcher record.
 
 ## Earlier verification record
 

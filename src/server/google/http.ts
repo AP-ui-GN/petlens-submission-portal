@@ -35,7 +35,11 @@ export async function googleJson<T>(
     return undefined as T;
   }
   const payload = (await response.json().catch(() => null)) as T | null;
-  if (retry && !response.ok && (response.status === 429 || response.status >= 500) && attempt < 2) {
+  if (retry && !response.ok && response.status === 429 && attempt < 4) {
+    await new Promise((resolve) => setTimeout(resolve, 15_000 * (attempt + 1)));
+    return googleJson(fetchImpl, url, token, body, method, attempt + 1, retry);
+  }
+  if (retry && !response.ok && response.status >= 500 && attempt < 2) {
     await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
     return googleJson(fetchImpl, url, token, body, method, attempt + 1, retry);
   }
