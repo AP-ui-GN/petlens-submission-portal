@@ -125,11 +125,21 @@ export default async function AdminPage({
           <p className="mt-2">Consent {String(detail.submission.version_label ?? "missing")} at {String(detail.submission.accepted_at ?? "not recorded")}</p>
           <p className="mt-2">Permission catalog {Number(detail.submission.configured_permissions ?? 0) > 0 ? "configured" : "not configured"}. A blank permission on a video is not a grant.</p>
           <p className="mt-2 whitespace-pre-wrap">{String(detail.submission.notes ?? "")}</p>
+          <h3 className="mt-4 font-semibold text-navy">Additional researchers</h3>
+          {detail.contributors.length === 0 ? <p className="mt-2 text-muted">None recorded.</p> : (
+            <ul>
+              {detail.contributors.map((contributor) => (
+                <li key={`${String(contributor.role)}-${String(contributor.full_name)}`} className="mt-2">
+                  {String(contributor.full_name)} · {String(contributor.role).replaceAll("_", " ")} · {String(contributor.email ?? "email not provided")}
+                </li>
+              ))}
+            </ul>
+          )}
           <h3 className="mt-4 font-semibold text-navy">Dogs</h3>
           <ul>
             {detail.dogs.map((dog) => (
               <li key={String(dog.entry_id)} className="mt-2">
-                {String(dog.public_id)} · {String(dog.researcher_label ?? "unlabeled")} · claimed {String(dog.claimed_dog_public_id ?? "none")}
+                {String(dog.public_id)} · {String(dog.researcher_label ?? "unlabeled")} · breed {fieldText(dog.breed_reported_status, dog.breed_reported)} · age {fieldText(dog.age_months_status, dog.age_months)} · weight {fieldText(dog.weight_kg_status, dog.weight_kg)} · notes {String(dog.notes ?? "not provided")} · claimed {String(dog.claimed_dog_public_id ?? "none")}
                 {dog.pending_candidates ? ` · pending ${String(dog.pending_candidates)}` : ""}
                 {roleAllows(admin.role, "link") ? (
                   <form className="mt-1 flex flex-wrap gap-2" method="post" action="/api/admin/dogs">
@@ -155,6 +165,9 @@ export default async function AdminPage({
               return (
               <li key={String(video.public_id)} className="mt-2">
                 {String(video.public_id)} · {String(video.stored_name ?? video.original_filename ?? "")} · dog {String(video.dog_public_id ?? "none")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")} · technical {String(video.technical_status ?? "not started")}
+                <span className="mt-1 block text-muted">
+                  date {fieldText(video.recorded_on_status, video.recorded_on)} · surface {fieldText(video.surface_status, video.surface_code)} · angle {fieldText(video.camera_angle_status, video.camera_angle_code)} · gait {fieldText(video.gait_type_status, video.gait_type_code)} · slow motion {fieldText(video.is_slow_motion_status, video.is_slow_motion)} · direction {fieldText(video.movement_direction_status, video.movement_direction_code)} · limbs {fieldText(video.visible_limbs_status, video.visible_limbs)} · whole dog {fieldText(video.whole_dog_visible_status, video.whole_dog_visible)} · position {fieldText(video.camera_position_status, video.camera_position_code)} · quality {fieldText(video.video_quality_status, video.video_quality_code)} · lighting {fieldText(video.lighting_status, video.lighting_code)} · device {fieldText(video.recording_device_status, video.recording_device)}
+                </span>
                 {roleAllows(admin.role, "review") ? (
                   <form className="mt-1" method="post" action="/api/admin/records">
                     <input type="hidden" name="csrf" value={csrf} />
@@ -314,4 +327,11 @@ async function SyncAttempts({ submissionPublicId }: { submissionPublicId: string
 
 function one(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function fieldText(status: unknown, value: unknown) {
+  const state = String(status ?? "not_provided");
+  if (state !== "provided") return state.replaceAll("_", " ");
+  if (value == null || value === "") return "provided";
+  return String(value);
 }

@@ -17,7 +17,7 @@ export const DISPOSABLE_FOLDER_NAMES = {
 } as const;
 
 const EXPECTED_HEADERS: Record<string, readonly string[]> = {
-  SUBMISSIONS: ["ID", "name", "email", "organization", "field", "details", "date", "video count", "document count", "Drive references", "status", "notes"],
+  SUBMISSIONS: ["ID", "name", "email", "organization", "field", "details", "date", "video count", "document count", "Drive references", "status", "notes", "Additional researchers"],
   "OWNER DATA": OBSERVED_WORKBOOK_HEADERS["OWNER DATA"],
   "DOG DATA": OBSERVED_WORKBOOK_HEADERS["DOG DATA"],
   CONSENT: OBSERVED_WORKBOOK_HEADERS.CONSENT,
@@ -157,6 +157,7 @@ function sameHeader(current: string[], expected: readonly string[]) {
 
 function upgradeableHeader(tab: string, header: string[]) {
   const previous: Record<string, readonly (readonly string[])[]> = {
+    SUBMISSIONS: [["ID", "name", "email", "organization", "field", "details", "date", "video count", "document count", "Drive references", "status", "notes"]],
     "VIDEO INVENTORY": [
       ["Video ID", "Submission ID", "Original filename", "Review", "Drive file id", "Drive link", "SHA-256"],
       [

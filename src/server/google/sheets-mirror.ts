@@ -93,6 +93,7 @@ const LEGACY_HEADERS: Record<string, string[][]> = {
     PREVIOUS_VIDEO_HEADER,
   ],
   "DOCUMENT INVENTORY": [["Document ID", "Submission ID", "Original filename", "Drive file id", "Drive link", "SHA-256"]],
+  SUBMISSIONS: [["ID", "name", "email", "organization", "field", "details", "date", "video count", "document count", "Drive references", "status", "notes"]],
   "DOG ENTRIES": [
     ["Dog ID", "Submission ID", "Label", "Claimed Dog ID"],
     PREVIOUS_DOG_ENTRY_HEADER,
@@ -214,7 +215,7 @@ async function formatReportingTabs(token: string, sheetId: string, fetchImpl: ty
 
 function formatRequests(sheet: SheetMeta, managed: boolean) {
   if (!managed || sheet.id == null) return [];
-  const columns = sheet.title === SUBMISSION_TAB ? 12 : sheet.title === "VIDEO INVENTORY" ? 37 : sheet.title === "DOCUMENT INVENTORY" ? 9 : sheet.title === "DOG ENTRIES" ? 12 : 8;
+  const columns = sheet.title === SUBMISSION_TAB ? 13 : sheet.title === "VIDEO INVENTORY" ? 37 : sheet.title === "DOCUMENT INVENTORY" ? 9 : sheet.title === "DOG ENTRIES" ? 12 : 8;
   return [
     {
       updateSheetProperties: {
@@ -423,9 +424,12 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
     videos: string;
     documents: string;
     folder_id: string | null;
+    contributors: string | null;
   }>(
     `SELECT s.public_id, COALESCE(consent.accepted_name, r.full_name) AS full_name, r.email::text AS email, o.name AS organization, s.field_of_research, s.research_details, s.notes,
             s.created_at, s.intake_status, s.is_partial,
+            (SELECT string_agg(c.full_name || ' (' || replace(c.role, '_', ' ') || ')', '; ' ORDER BY c.id)
+               FROM submission_contributors c WHERE c.submission_id = s.id) AS contributors,
             (SELECT COUNT(*) FROM videos v JOIN storage_objects so ON so.id = v.storage_object_id
               WHERE v.submission_id = s.id AND v.deleted_at IS NULL AND so.status IN ('stored', 'verified'))::text AS videos,
             (SELECT COUNT(*) FROM documents d JOIN storage_objects so ON so.id = d.storage_object_id
@@ -460,7 +464,7 @@ async function syncSubmissionMirror(token: string, sheetId: string, fetchImpl: t
         fileIds: [],
         date: new Date(row.created_at).toISOString(),
         status: row.is_partial ? "Partial" : "Received",
-      })),
+      }).concat(row.contributors ?? "")),
     ],
     fetchImpl,
   );

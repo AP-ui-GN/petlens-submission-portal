@@ -27,7 +27,9 @@ export async function listVideos(filter: VideoFilter, includePii: boolean) {
             v.whole_dog_visible, v.whole_dog_visible_status, v.camera_position_code, v.camera_position_status,
             v.video_quality_code, v.video_quality_status, v.lighting_code, v.lighting_status,
             v.recording_device, v.recording_device_status,
-            de.breed_reported, de.age_months, de.age_months_status, de.weight_kg, de.weight_kg_status,
+            de.breed_reported, de.breed_reported_status, de.age_months, de.age_months_status, de.weight_kg, de.weight_kg_status, de.notes AS dog_notes,
+            (SELECT string_agg(c.full_name || ' (' || replace(c.role, '_', ' ') || ')', '; ' ORDER BY c.id)
+               FROM submission_contributors c WHERE c.submission_id = s.id) AS contributors,
             tech.duration_ms, tech.width, tech.height, tech.fps_average, so.provider_object_id,
             r.email, COALESCE(consent.accepted_name, r.full_name) AS full_name
      FROM videos v
@@ -99,9 +101,10 @@ export function videoJson(row: Record<string, unknown>, includePii: boolean) {
     lighting: field(row.lighting_status, row.lighting_code),
     recording_device: field(row.recording_device_status, row.recording_device),
     usage_permission: field(row.usage_permission_status, row.usage_permission_code),
-    breed: row.breed_reported ?? null,
+    breed: field(row.breed_reported_status, row.breed_reported),
     age_months: field(row.age_months_status, row.age_months),
     weight_kg: field(row.weight_kg_status, row.weight_kg),
+    dog_notes: row.dog_notes ?? null,
     duration_ms: row.duration_ms == null ? null : Number(row.duration_ms),
     width: row.width == null ? null : Number(row.width),
     height: row.height == null ? null : Number(row.height),
@@ -109,7 +112,10 @@ export function videoJson(row: Record<string, unknown>, includePii: boolean) {
     drive_file_id: row.provider_object_id ?? null,
     sha256: row.sha256 ? Buffer.from(row.sha256 as Buffer).toString("hex") : null,
   };
-  if (includePii) body.researcher = { name: row.full_name, email: row.email };
+  if (includePii) {
+    body.researcher = { name: row.full_name, email: row.email };
+    body.additional_researchers = row.contributors ?? null;
+  }
   return body;
 }
 
@@ -125,20 +131,22 @@ const CSV_HEADER = [
   "whole_dog_visible", "whole_dog_visible_status", "camera_position", "camera_position_status",
   "video_quality", "video_quality_status", "lighting", "lighting_status",
   "recording_device", "recording_device_status",
-  "breed", "age_months", "age_months_status", "weight_kg", "weight_kg_status",
+  "breed", "breed_status", "age_months", "age_months_status", "weight_kg", "weight_kg_status", "dog_notes",
   "duration_ms", "width", "height", "fps_average", "drive_file_id",
 ];
 
-export function videosToCsv(rows: Array<Record<string, unknown>>) {
-  return [CSV_HEADER.join(","), ...rows.map((row) => csvLine(row))].join("\n");
+export function videosToCsv(rows: Array<Record<string, unknown>>, includePii = false) {
+  const header = includePii ? [...CSV_HEADER, "additional_researchers"] : CSV_HEADER;
+  return [header.join(","), ...rows.map((row) => csvLine(row, includePii))].join("\n");
 }
 
-function csvLine(row: Record<string, unknown>) {
+function csvLine(row: Record<string, unknown>, includePii = false) {
   const recorded = row.recorded_on as { status?: unknown; value?: unknown } | undefined;
   const angle = row.camera_angle as { status?: unknown; value?: unknown } | undefined;
   const gait = row.gait_type as { status?: unknown; value?: unknown } | undefined;
   const surface = row.surface as { status?: unknown; value?: unknown } | undefined;
   const slow = row.is_slow_motion as { status?: unknown; value?: unknown } | undefined;
+  const breed = row.breed as { status?: unknown; value?: unknown } | undefined;
   const age = row.age_months as { status?: unknown; value?: unknown } | undefined;
   const weight = row.weight_kg as { status?: unknown; value?: unknown } | undefined;
   return [
@@ -172,16 +180,19 @@ function csvLine(row: Record<string, unknown>) {
     (row.lighting as { status?: unknown } | undefined)?.status,
     (row.recording_device as { value?: unknown } | undefined)?.value,
     (row.recording_device as { status?: unknown } | undefined)?.status,
-    row.breed,
+    breed?.value,
+    breed?.status,
     age?.value,
     age?.status,
     weight?.value,
     weight?.status,
+    row.dog_notes,
     row.duration_ms,
     row.width,
     row.height,
     row.fps_average,
     row.drive_file_id,
+    ...(includePii ? [row.additional_researchers] : []),
   ]
     .map((value) => csvCell(value))
     .join(",");
@@ -193,13 +204,13 @@ export async function streamVideosCsv(
   includePii: boolean,
   write: (chunk: string) => void,
 ) {
-  write(`${CSV_HEADER.join(",")}\n`);
+  write(`${(includePii ? [...CSV_HEADER, "additional_researchers"] : CSV_HEADER).join(",")}\n`);
   let cursor: string | undefined;
   let rows = 0;
   for (;;) {
     const page = await listVideos({ ...filter, limit: 500, cursor }, includePii);
     for (const row of page.data) {
-      write(`${csvLine(row as Record<string, unknown>)}\n`);
+      write(`${csvLine(row as Record<string, unknown>, includePii)}\n`);
       rows += 1;
     }
     if (!page.next_cursor) break;

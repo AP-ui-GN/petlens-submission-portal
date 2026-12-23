@@ -66,9 +66,11 @@ export async function submissionDetail(publicId: string) {
   if (!submission.rows[0]) return null;
   const id = await getPool().query<{ id: string }>("SELECT id::text FROM submissions WHERE public_id = $1", [publicId]);
   const submissionId = id.rows[0]?.id;
-  const [dogs, videos, documents, archives, uploads, sync] = await Promise.all([
+  const [dogs, videos, documents, archives, uploads, sync, contributors] = await Promise.all([
     getPool().query(
       `SELECT de.id::text AS entry_id, dogs.public_id, de.researcher_label, de.claimed_dog_public_id, dogs.status,
+              de.breed_reported, de.breed_reported_status, de.age_months, de.age_months_status,
+              de.weight_kg, de.weight_kg_status, de.notes,
               COALESCE((
                 SELECT string_agg(cd.public_id, ', ')
                 FROM dog_match_candidates mc
@@ -80,8 +82,13 @@ export async function submissionDetail(publicId: string) {
     ),
     getPool().query(
       `SELECT v.public_id, v.review_status, v.organization_status, v.archive_entry_path,
-              v.recorded_on_status, v.surface_status, v.camera_angle_status, v.gait_type_status,
-              v.is_slow_motion_status, v.usage_permission_status, dogs.public_id AS dog_public_id,
+              v.recorded_on, v.recorded_on_status, v.surface_code, v.surface_status,
+              v.camera_angle_code, v.camera_angle_status, v.gait_type_code, v.gait_type_status,
+              v.is_slow_motion, v.is_slow_motion_status, v.usage_permission_status,
+              v.movement_direction_code, v.movement_direction_status, v.visible_limbs, v.visible_limbs_status,
+              v.whole_dog_visible, v.whole_dog_visible_status, v.camera_position_code, v.camera_position_status,
+              v.video_quality_code, v.video_quality_status, v.lighting_code, v.lighting_status,
+              v.recording_device, v.recording_device_status, dogs.public_id AS dog_public_id,
               so.original_filename, so.stored_name, so.sha256, so.provider_object_id, so.status AS storage_status,
               tm.status AS technical_status
        FROM videos v
@@ -112,6 +119,10 @@ export async function submissionDetail(publicId: string) {
       `SELECT tab, status, last_error, last_synced_at FROM sheet_sync_state WHERE entity_type = 'submission' AND entity_id = $1`,
       [submissionId],
     ),
+    getPool().query(
+      `SELECT full_name, email::text AS email, role FROM submission_contributors WHERE submission_id = $1 ORDER BY id`,
+      [submissionId],
+    ),
   ]);
   return {
     submission: submission.rows[0],
@@ -121,6 +132,7 @@ export async function submissionDetail(publicId: string) {
     archives: archives.rows,
     uploads: uploads.rows,
     sync: sync.rows,
+    contributors: contributors.rows,
   };
 }
 

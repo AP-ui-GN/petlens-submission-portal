@@ -295,19 +295,19 @@ export async function updateVideoMetadata(
     notes?: string | null;
   },
 ) {
-  const recordedStatus = fields.recordedOnStatus ?? "not_provided";
-  const surfaceStatus = fields.surfaceStatus ?? "not_provided";
-  const gaitStatus = fields.gaitTypeStatus ?? "not_provided";
-  const angleStatus = fields.cameraAngleStatus ?? "not_provided";
-  const slowStatus = fields.isSlowMotionStatus ?? "not_provided";
-  const directionStatus = fields.movementDirectionStatus ?? "not_provided";
-  const limbsStatus = fields.visibleLimbsStatus ?? "not_provided";
-  const wholeDogStatus = fields.wholeDogVisibleStatus ?? "not_provided";
-  const positionStatus = fields.cameraPositionStatus ?? "not_provided";
-  const qualityStatus = fields.videoQualityStatus ?? "not_provided";
-  const lightingStatus = fields.lightingStatus ?? "not_provided";
-  const deviceStatus = fields.recordingDeviceStatus ?? "not_provided";
-  const limbs = normalizedLimbs(limbsStatus, fields.visibleLimbs);
+  const recordedStatus = fields.recordedOnStatus ?? null;
+  const surfaceStatus = fields.surfaceStatus ?? null;
+  const gaitStatus = fields.gaitTypeStatus ?? null;
+  const angleStatus = fields.cameraAngleStatus ?? null;
+  const slowStatus = fields.isSlowMotionStatus ?? null;
+  const directionStatus = fields.movementDirectionStatus ?? null;
+  const limbsStatus = fields.visibleLimbsStatus ?? null;
+  const wholeDogStatus = fields.wholeDogVisibleStatus ?? null;
+  const positionStatus = fields.cameraPositionStatus ?? null;
+  const qualityStatus = fields.videoQualityStatus ?? null;
+  const lightingStatus = fields.lightingStatus ?? null;
+  const deviceStatus = fields.recordingDeviceStatus ?? null;
+  const limbs = limbsStatus ? normalizedLimbs(limbsStatus, fields.visibleLimbs) : null;
   const device = deviceStatus === "provided" ? fields.recordingDevice?.trim() || null : null;
   const submission = await getPool().query<{ intake_status: string }>(
     "SELECT intake_status FROM submissions WHERE id = $1",
@@ -316,67 +316,79 @@ export async function updateVideoMetadata(
   if (submission.rows[0]?.intake_status === "finalized") {
     throw new Error("This submission is finalized. Nothing was changed.");
   }
-  assertProvidedValue("recording date", recordedStatus, fields.recordedOn);
-  assertProvidedValue("surface", surfaceStatus, fields.surfaceCode);
-  assertProvidedValue("gait", gaitStatus, fields.gaitTypeCode);
-  assertProvidedValue("camera angle", angleStatus, fields.cameraAngleCode);
-  assertProvidedValue("slow motion", slowStatus, fields.isSlowMotion);
-  assertProvidedValue("movement direction", directionStatus, fields.movementDirectionCode);
-  assertProvidedValue("visible limbs", limbsStatus, limbs);
-  assertProvidedValue("whole dog visibility", wholeDogStatus, fields.wholeDogVisible);
-  assertProvidedValue("camera position", positionStatus, fields.cameraPositionCode);
-  assertProvidedValue("video quality", qualityStatus, fields.videoQualityCode);
-  assertProvidedValue("lighting", lightingStatus, fields.lightingCode);
-  assertProvidedValue("recording device", deviceStatus, device);
-  await assertKnownCode("surface_types", surfaceStatus, fields.surfaceCode);
-  await assertKnownCode("gait_types", gaitStatus, fields.gaitTypeCode);
-  await assertKnownCode("camera_angles", angleStatus, fields.cameraAngleCode);
-  await assertKnownCode("movement_directions", directionStatus, fields.movementDirectionCode);
-  await assertKnownCode("camera_positions", positionStatus, fields.cameraPositionCode);
-  await assertKnownCode("video_qualities", qualityStatus, fields.videoQualityCode);
-  await assertKnownCode("lighting_conditions", lightingStatus, fields.lightingCode);
+  if (recordedStatus) assertProvidedValue("recording date", recordedStatus, fields.recordedOn);
+  if (surfaceStatus) assertProvidedValue("surface", surfaceStatus, fields.surfaceCode);
+  if (gaitStatus) assertProvidedValue("gait", gaitStatus, fields.gaitTypeCode);
+  if (angleStatus) assertProvidedValue("camera angle", angleStatus, fields.cameraAngleCode);
+  if (slowStatus) assertProvidedValue("slow motion", slowStatus, fields.isSlowMotion);
+  if (directionStatus) assertProvidedValue("movement direction", directionStatus, fields.movementDirectionCode);
+  if (limbsStatus) assertProvidedValue("visible limbs", limbsStatus, limbs);
+  if (wholeDogStatus) assertProvidedValue("whole dog visibility", wholeDogStatus, fields.wholeDogVisible);
+  if (positionStatus) assertProvidedValue("camera position", positionStatus, fields.cameraPositionCode);
+  if (qualityStatus) assertProvidedValue("video quality", qualityStatus, fields.videoQualityCode);
+  if (lightingStatus) assertProvidedValue("lighting", lightingStatus, fields.lightingCode);
+  if (deviceStatus) assertProvidedValue("recording device", deviceStatus, device);
+  if (surfaceStatus) await assertKnownCode("surface_types", surfaceStatus, fields.surfaceCode);
+  if (gaitStatus) await assertKnownCode("gait_types", gaitStatus, fields.gaitTypeCode);
+  if (angleStatus) await assertKnownCode("camera_angles", angleStatus, fields.cameraAngleCode);
+  if (directionStatus) await assertKnownCode("movement_directions", directionStatus, fields.movementDirectionCode);
+  if (positionStatus) await assertKnownCode("camera_positions", positionStatus, fields.cameraPositionCode);
+  if (qualityStatus) await assertKnownCode("video_qualities", qualityStatus, fields.videoQualityCode);
+  if (lightingStatus) await assertKnownCode("lighting_conditions", lightingStatus, fields.lightingCode);
   await getPool().query(
     `UPDATE videos SET
-       recorded_on = $3, recorded_on_status = $4,
-       surface_code = $5, surface_status = $6,
-       gait_type_code = $7, gait_type_status = $8,
-       camera_angle_code = $9, camera_angle_status = $10,
-       is_slow_motion = $11, is_slow_motion_status = $12,
-       movement_direction_code = $14, movement_direction_status = $15,
-       visible_limbs = $16, visible_limbs_status = $17,
-       whole_dog_visible = $18, whole_dog_visible_status = $19,
-       camera_position_code = $20, camera_position_status = $21,
-       video_quality_code = $22, video_quality_status = $23,
-       lighting_code = $24, lighting_status = $25,
-       recording_device = $26, recording_device_status = $27,
+       recorded_on = CASE WHEN $4::text IS NULL THEN recorded_on WHEN $4 = 'provided' THEN $3::date ELSE NULL END,
+       recorded_on_status = COALESCE($4, recorded_on_status),
+       surface_code = CASE WHEN $6::text IS NULL THEN surface_code WHEN $6 = 'provided' THEN $5 ELSE NULL END,
+       surface_status = COALESCE($6, surface_status),
+       gait_type_code = CASE WHEN $8::text IS NULL THEN gait_type_code WHEN $8 = 'provided' THEN $7 ELSE NULL END,
+       gait_type_status = COALESCE($8, gait_type_status),
+       camera_angle_code = CASE WHEN $10::text IS NULL THEN camera_angle_code WHEN $10 = 'provided' THEN $9 ELSE NULL END,
+       camera_angle_status = COALESCE($10, camera_angle_status),
+       is_slow_motion = CASE WHEN $12::text IS NULL THEN is_slow_motion WHEN $12 = 'provided' THEN $11::boolean ELSE NULL END,
+       is_slow_motion_status = COALESCE($12, is_slow_motion_status),
+       movement_direction_code = CASE WHEN $15::text IS NULL THEN movement_direction_code WHEN $15 = 'provided' THEN $14 ELSE NULL END,
+       movement_direction_status = COALESCE($15, movement_direction_status),
+       visible_limbs = CASE WHEN $17::text IS NULL THEN visible_limbs WHEN $17 = 'provided' THEN $16 ELSE NULL END,
+       visible_limbs_status = COALESCE($17, visible_limbs_status),
+       whole_dog_visible = CASE WHEN $19::text IS NULL THEN whole_dog_visible WHEN $19 = 'provided' THEN $18::boolean ELSE NULL END,
+       whole_dog_visible_status = COALESCE($19, whole_dog_visible_status),
+       camera_position_code = CASE WHEN $21::text IS NULL THEN camera_position_code WHEN $21 = 'provided' THEN $20 ELSE NULL END,
+       camera_position_status = COALESCE($21, camera_position_status),
+       video_quality_code = CASE WHEN $23::text IS NULL THEN video_quality_code WHEN $23 = 'provided' THEN $22 ELSE NULL END,
+       video_quality_status = COALESCE($23, video_quality_status),
+       lighting_code = CASE WHEN $25::text IS NULL THEN lighting_code WHEN $25 = 'provided' THEN $24 ELSE NULL END,
+       lighting_status = COALESCE($25, lighting_status),
+       recording_device = CASE WHEN $27::text IS NULL THEN recording_device WHEN $27 = 'provided' THEN $26 ELSE NULL END,
+       recording_device_status = COALESCE($27, recording_device_status),
        notes = COALESCE($13, notes), updated_at = now()
      WHERE submission_id = $1 AND client_file_key = $2
        AND EXISTS (SELECT 1 FROM submissions s WHERE s.id = $1 AND s.intake_status <> 'finalized')`,
     [
       submissionId,
       clientFileKey,
-      recordedStatus === "provided" ? fields.recordedOn : null,
+      fields.recordedOn ?? null,
       recordedStatus,
-      surfaceStatus === "provided" ? fields.surfaceCode : null,
+      fields.surfaceCode ?? null,
       surfaceStatus,
-      gaitStatus === "provided" ? fields.gaitTypeCode : null,
+      fields.gaitTypeCode ?? null,
       gaitStatus,
-      angleStatus === "provided" ? fields.cameraAngleCode : null,
+      fields.cameraAngleCode ?? null,
       angleStatus,
-      slowStatus === "provided" ? fields.isSlowMotion : null,
+      fields.isSlowMotion ?? null,
       slowStatus,
       fields.notes ?? null,
-      directionStatus === "provided" ? fields.movementDirectionCode : null,
+      fields.movementDirectionCode ?? null,
       directionStatus,
       limbs,
       limbsStatus,
-      wholeDogStatus === "provided" ? fields.wholeDogVisible : null,
+      fields.wholeDogVisible ?? null,
       wholeDogStatus,
-      positionStatus === "provided" ? fields.cameraPositionCode : null,
+      fields.cameraPositionCode ?? null,
       positionStatus,
-      qualityStatus === "provided" ? fields.videoQualityCode : null,
+      fields.videoQualityCode ?? null,
       qualityStatus,
-      lightingStatus === "provided" ? fields.lightingCode : null,
+      fields.lightingCode ?? null,
       lightingStatus,
       device,
       deviceStatus,

@@ -696,6 +696,9 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                 <SummaryItem label="Field" value={researcher.fieldOfResearch} />
                 <SummaryItem label="Video count" value={String(videos.length)} />
                 <SummaryItem label="Document count" value={String(documents.length)} />
+                <SummaryItem label="Dogs" value={dogs.length === 0 ? "None added" : dogs.map((dog) => dog.label.trim() || "Unlabeled dog").join(", ")} />
+                <SummaryItem label="Additional researchers" value={contributors.length === 0 ? "None added" : contributors.map((person) => person.fullName.trim() || "Unnamed researcher").join(", ")} />
+                <SummaryItem label="Notes" value={notes.trim() || "Not entered"} />
               </dl>
             </div>
             <ConsentStep body={consentBody} checked={consent} blocked={consentBlocked} onChange={setConsent} />
@@ -1072,7 +1075,7 @@ function FileQueue({
   const transferred = files.reduce((sum, item) => sum + (item.status === "uploaded" ? item.size : item.uploadedBytes), 0);
   const percent = uploadPercent(transferred, totalBytes);
   const [scrollTop, setScrollTop] = useState(0);
-  const rowHeight = 56;
+  const rowHeight = 64;
   const viewport = 320;
   const start = Math.max(0, Math.floor(scrollTop / rowHeight) - 2);
   const windowSize = Math.ceil(viewport / rowHeight) + 6;
@@ -1101,15 +1104,16 @@ function FileQueue({
             {visible.map((item, index) => (
               <div
                 key={item.key}
-                className="absolute inset-x-0 grid grid-cols-[minmax(0,1fr)_5.5rem_6.5rem_auto] items-center gap-3 border-b border-line px-4 text-sm"
+                className="absolute inset-x-0 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-line px-4 text-sm sm:grid-cols-[minmax(0,1fr)_5.5rem_6.5rem_auto]"
                 style={{ top: (start + index) * rowHeight, height: rowHeight }}
               >
-                <span className="truncate text-navy" title={item.name}>
+                <span className="min-w-0 truncate text-navy" title={item.name}>
                   {item.name}
                   {item.error ? <span className="mt-0.5 block truncate text-xs text-danger">{item.error}</span> : null}
                 </span>
-                <span className="text-muted">{formatFileSize(item.size)}</span>
-                <span className="text-muted">{statusLabel(item)}</span>
+                <span className="text-muted sm:hidden">{formatFileSize(item.size)} · {statusLabel(item)}</span>
+                <span className="hidden text-muted sm:inline">{formatFileSize(item.size)}</span>
+                <span className="hidden text-muted sm:inline">{statusLabel(item)}</span>
                 {item.status === "failed" ? (
                   <Button type="button" variant="outline" size="sm" onClick={() => onRetry(item.key)}>
                     Retry

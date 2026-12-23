@@ -4,7 +4,7 @@ Prepared: 17 Dec 2026, about 9:25 PM America/New_York.
 
 PostgreSQL is the authority. The writer is `src/server/google/sheets-mirror.ts` and `src/server/google/workbook-tabs.ts`. Every URL uses `GOOGLE_SHEET_ID` only. The operational workbook `Data - PETLENS FORM` must not be the target of a test sync.
 
-Unknown values stay blank in the sheet. The status that distinguishes `unknown` from `not_provided` is stored in PostgreSQL and is not a separate sheet column today.
+When a field status is not `provided`, the value cell stays blank and the matching status column records `unknown`, `not_provided`, or `not_applicable`. Those two states stay distinct.
 
 Repeated sync updates the row whose first column is the stable id. Only finalized submissions are written. A portal id that is deleted, or that belongs to a submission that is not finalized, is removed. A row whose id is not a portal id is kept. A different header stops the sync and leaves that tab unchanged. `RESPONSES` is never read or written.
 
@@ -17,19 +17,20 @@ One row per submission. Primary id: `PL-…` in column `ID`.
 | Column | Source | Required | Empty means |
 | --- | --- | --- | --- |
 | `ID` | `submissions.public_id` | Yes | — |
-| `name` | `researchers.full_name` | Yes | — |
+| `name` | `consent_records.accepted_name`, falling back to `researchers.full_name` | Yes | — |
 | `email` | `researchers.email` | Yes | — |
 | `organization` | `organizations.name` | Yes | — |
 | `field` | `submissions.field_of_research` | Yes | — |
 | `details` | `submissions.research_details` | Optional | Blank string |
 | `date` | `submissions.created_at` ISO time | Yes | — |
-| `video count` | Count of non-deleted videos | Yes | `0` |
-| `document count` | Count of non-deleted documents | Yes | `0` |
+| `video count` | Count of non-deleted videos whose storage status is `stored` or `verified` | Yes | `0` |
+| `document count` | Count of non-deleted documents whose storage status is `stored` or `verified` | Yes | `0` |
 | `Drive references` | `folder:` plus the root container id | Optional | Blank if the folder row is missing. The worker does not list file ids here |
 | `status` | `Received`. Only a finalized submission is written | Yes | — |
 | `notes` | `submissions.notes` | Optional | Blank string |
+| `Additional researchers` | `submission_contributors` names and roles | Optional | Blank when none were recorded |
 
-Review status, consent status, and sync status are not columns on this tab. They live on `videos`, `consent_records`, and `sheet_sync_state`.
+Review status, consent status, and sync status are not columns on this tab. They live on `videos`, `consent_records`, and `sheet_sync_state`. A previous 12-column `SUBMISSIONS` header is upgraded in place.
 
 Update: the tab is rewritten from finalized submissions. A later sync does not append a second row for the same `ID`. A draft submission is not written.
 
@@ -105,13 +106,28 @@ One row per non-deleted video. Primary id: `VID-…`.
 | --- | --- | --- | --- |
 | `Video ID` | `videos.public_id` | Yes | — |
 | `Submission ID` | `submissions.public_id` | Yes | — |
+| `Dog ID` | `dogs.public_id` | Optional | No dog linked |
 | `Original filename` | `storage_objects.original_filename` | Yes | — |
+| `File size` | `storage_objects.size_bytes` | After store | — |
 | `Review` | `videos.review_status` | Yes | — |
+| `Recording date` and status | `videos.recorded_on` | Optional | Blank value; status is `unknown`, `not_provided`, or `not_applicable` |
+| `Surface` and status | `videos.surface_code` | Optional | Same |
+| `Camera angle` and status | `videos.camera_angle_code` | Optional | Same |
+| `Gait` and status | `videos.gait_type_code` | Optional | Same |
+| `Slow motion` and status | `videos.is_slow_motion` | Optional | Same |
+| `Duration ms`, `Width`, `Height`, `FPS` | `video_technical_metadata` | After probe | Probe not finished |
 | `Drive file id` | `storage_objects.provider_object_id` | After upload | Not stored yet |
 | `Drive link` | `https://drive.google.com/file/d/{id}/view` | After upload | No file id |
 | `SHA-256` | `storage_objects.sha256` hex | After upload | — |
+| `Movement direction` and status | `videos.movement_direction_code` | Optional | Same blank-value rule |
+| `Visible limbs` and status | `videos.visible_limbs` | Optional | Same |
+| `Whole dog visible` and status | `videos.whole_dog_visible` | Optional | Same |
+| `Camera position` and status | `videos.camera_position_code` | Optional | Same |
+| `Video quality` and status | `videos.video_quality_code` | Optional | Same |
+| `Lighting` and status | `videos.lighting_code` | Optional | Same |
+| `Recording device` and status | `videos.recording_device` | Optional | Same |
 
-Stored filename, dog id, size, duration, resolution, frames per second, recording date, breed, surface, camera angle, gait, slow motion, upload status, and `organization_status` are in PostgreSQL or `video_technical_metadata`. They are not columns of this tab. Adding them would change the header the operational workbook already has. The admin CSV export in `src/server/services/exports.ts` already includes gait, surface, and breed.
+Only videos whose storage status is `stored` or `verified` are written. A reserved upload is not a sheet row. The previous 7-column and 23-column headers are upgraded in place. The operational workbook is not the target of that upgrade until PetLens approves the header change.
 
 Approval does not create a new video id. After a move, this row still uses the same Drive file id. The approved folder name is not a column.
 
@@ -151,6 +167,11 @@ One row per submission-scoped observation. Primary id: `DOG-…` plus the submis
 | `Submission ID` | `submissions.public_id` | Yes | — |
 | `Label` | `dog_entries.researcher_label` | Optional | — |
 | `Claimed Dog ID` | `dog_entries.claimed_dog_public_id` | Optional | No claim |
+| `Breed` and status | `dog_entries.breed_reported` | Optional | Blank value; status records unknown or not provided |
+| `Age months` and status | `dog_entries.age_months` | Optional | Same |
+| `Weight kg` and status | `dog_entries.weight_kg` | Optional | Same |
+| `Video IDs` | Stored videos on that entry | Optional | No stored video |
+| `Notes` | `dog_entries.notes` | Optional | Blank string |
 
 A claim does not by itself change `Dog ID`. That happens when an administrator confirms the match.
 
