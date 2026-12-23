@@ -75,6 +75,63 @@ describe("archive worker recovery", () => {
     assert.equal(first.length + second.length, 1);
   });
 
+  it("stores a nested archive video and refuses an entry that reuses the archive id", async () => {
+    await resetDatabase();
+    process.env.PETLENS_SKIP_DRIVE = "1";
+    const created = await sampleSubmission("archive-nested");
+    const zipKey = crypto.randomUUID();
+    const entryKey = crypto.randomUUID();
+    const zip = Buffer.from(zipSync({ "nested.mp4": Buffer.from("ftyp-nested-video") }));
+    const uploaded = await uploadOneFile({
+      config: null,
+      limits: readUploadLimits(),
+      request: multipart({
+        submissionId: created.submissionId,
+        uploadToken: created.uploadToken ?? "",
+        clientFileKey: zipKey,
+        size: String(zip.byteLength),
+        entries: JSON.stringify([{ name: "nested.mp4", clientFileKey: entryKey }]),
+      }, "trials.zip", zip),
+    });
+    assert.equal(uploaded.ok, true);
+    await workerOnce();
+    const stored = await getPool().query<{ original_filename: string; status: string }>(
+      `SELECT so.original_filename, archives.status
+       FROM videos v
+       JOIN storage_objects so ON so.id = v.storage_object_id
+       JOIN archives ON archives.id = v.source_archive_id
+       WHERE v.client_file_key = $1`,
+      [entryKey],
+    );
+    assert.equal(stored.rows[0]?.original_filename, "nested.mp4");
+    assert.equal(stored.rows[0]?.status, "extracted");
+
+    await resetDatabase();
+    const collided = await sampleSubmission("archive-collision");
+    const sharedKey = crypto.randomUUID();
+    const collisionZip = Buffer.from(zipSync({ "nested.mp4": Buffer.from("ftyp-nested-video") }));
+    const collisionUpload = await uploadOneFile({
+      config: null,
+      limits: readUploadLimits(),
+      request: multipart({
+        submissionId: collided.submissionId,
+        uploadToken: collided.uploadToken ?? "",
+        clientFileKey: sharedKey,
+        size: String(collisionZip.byteLength),
+        entries: JSON.stringify([{ name: "nested.mp4", clientFileKey: sharedKey }]),
+      }, "trials.zip", collisionZip),
+    });
+    assert.equal(collisionUpload.ok, true);
+    await workerOnce();
+    const archive = await getPool().query<{ status: string }>(
+      "SELECT status FROM archives WHERE client_file_key = $1",
+      [sharedKey],
+    );
+    assert.equal(archive.rows[0]?.status, "failed");
+    const missing = await getPool().query<{ count: number }>("SELECT COUNT(*)::int AS count FROM videos");
+    assert.equal(missing.rows[0]?.count, 0);
+  });
+
   it("does not mark a corrupted archive extracted and keeps finalization blocked", async () => {
     await resetDatabase();
     process.env.PETLENS_SKIP_DRIVE = "1";

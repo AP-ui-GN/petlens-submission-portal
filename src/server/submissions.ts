@@ -370,6 +370,15 @@ export async function extractStoredArchive(
         });
       }
       await rememberArchiveEntry(row.public_id, row.client_file_key, assigned.clientFileKey, entry.name, kind);
+      const storedEntry = await getPool().query(
+        `SELECT 1
+         FROM ${kind === "document" ? "documents" : "videos"} files
+         JOIN storage_objects so ON so.id = files.storage_object_id
+         JOIN submissions s ON s.id = files.submission_id
+         WHERE s.public_id = $1 AND files.client_file_key = $2 AND so.status IN ('stored', 'verified')`,
+        [row.public_id, assigned.clientFileKey],
+      );
+      if (!storedEntry.rowCount) failed = true;
     }
     if (failed) {
       await markArchiveExtractionFailed(row.public_id, row.client_file_key);

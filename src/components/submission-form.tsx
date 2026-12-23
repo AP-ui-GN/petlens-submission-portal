@@ -19,6 +19,7 @@ import { DRIVE_CHUNK_MULTIPLE, nextChunkRange, uploadPercent } from "@/lib/uploa
 import { applyUploadResult, markForRetry, runUploadQueue, type QueueItem } from "@/lib/upload-session";
 import { listZipEntries } from "@/lib/zip-directory";
 import { isSavedSubmission, type SubmitResponse } from "@/server/google/config";
+import { clearSubmissionDraft, readSubmissionDraft, saveSubmissionDraft, submissionDraftKey } from "@/lib/submission-draft";
 import { cn } from "@/lib/utils";
 
 type LocalFile = QueueItem & {
@@ -77,12 +78,33 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [contributors, setContributors] = useState<Array<{ fullName: string; email: string; role: string }>>([]);
   const [pending, setPending] = useState(false);
   const [awaitingPartial, setAwaitingPartial] = useState(false);
+  const draftRestored = useRef(false);
   const submissionRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
   const idempotencyRef = useRef<string | null>(null);
   const filesRef = useRef<LocalFile[]>([]);
 
   useEffect(() => {
+    queueMicrotask(() => {
+      const draft = readSubmissionDraft(sessionStorage.getItem(submissionDraftKey()));
+      if (draft && !sessionStorage.getItem("petlens-receipt")) {
+        setStep(draft.step);
+        setResearcher({
+          fullName: draft.researcher.fullName ?? "",
+          email: draft.researcher.email ?? "",
+          organizationName: draft.researcher.organizationName ?? "",
+          fieldOfResearch: draft.researcher.fieldOfResearch ?? "",
+          researchDetails: draft.researcher.researchDetails ?? "",
+        });
+        setNotes(draft.notes ?? "");
+        setDogs(Array.isArray(draft.dogs) ? draft.dogs as DogDraft[] : []);
+        setContributors(Array.isArray(draft.contributors) ? draft.contributors : []);
+        setFileDogs(draft.fileDogs ?? {});
+        setVideoMeta((draft.videoMeta ?? {}) as Record<string, VideoMeta>);
+        setDocumentMeta((draft.documentMeta ?? {}) as Record<string, DocumentMeta>);
+      }
+      draftRestored.current = true;
+    });
     const saved = sessionStorage.getItem("petlens-submission-id");
     if (saved && isSubmissionPublicId(saved)) submissionRef.current = saved;
     tokenRef.current = sessionStorage.getItem("petlens-upload-token");
@@ -121,6 +143,20 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       .then((body: Catalog) => setCatalog(body))
       .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (!draftRestored.current || shownReceipt) return;
+    saveSubmissionDraft({
+      step,
+      researcher,
+      notes,
+      dogs,
+      contributors,
+      fileDogs,
+      videoMeta,
+      documentMeta,
+    });
+  }, [step, researcher, notes, dogs, contributors, fileDogs, videoMeta, documentMeta, shownReceipt]);
 
   function nextKey(name: string) {
     fileKey.current += 1;
@@ -221,6 +257,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       setReceipt(saved);
       setConfirmedId(saved.submissionId);
       sessionStorage.setItem("petlens-receipt", JSON.stringify(saved));
+      clearSubmissionDraft();
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
     } finally {
@@ -275,6 +312,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       setReceipt(saved);
       setConfirmedId(saved.submissionId);
       sessionStorage.setItem("petlens-receipt", JSON.stringify(saved));
+      clearSubmissionDraft();
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
     } finally {
@@ -428,6 +466,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
               sessionStorage.removeItem("petlens-upload-token");
               sessionStorage.removeItem("petlens-idempotency-key");
               sessionStorage.removeItem("petlens-file-keys");
+              clearSubmissionDraft();
               window.location.reload();
             }}
           >
@@ -495,18 +534,6 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
               />
               <p className="text-xs text-muted">Optional. Leave blank when the field of research already covers this.</p>
             </div>
-            <Button type="button" onClick={continueToUpload}>
-              Continue
-            </Button>
-          </div>
-        </section>
-      ) : (
-        <section>
-          <h1 className="text-2xl font-semibold text-navy">Upload Your Research Data</h1>
-          <p className="mt-3 text-sm leading-6 text-muted">
-            Add videos and supporting documents together. A ZIP is opened, and each file inside is sorted into videos or documents.
-          </p>
-            <div className="mt-8 space-y-8">
             <section className="border border-line" aria-label="Additional researchers">
               <div className="border-b border-line px-4 py-4">
                 <h2 className="text-sm font-semibold text-navy">Additional researchers</h2>
@@ -531,6 +558,18 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                 </button>
               </div>
             </section>
+            <Button type="button" onClick={continueToUpload}>
+              Continue
+            </Button>
+          </div>
+        </section>
+      ) : (
+        <section>
+          <h1 className="text-2xl font-semibold text-navy">Upload Your Research Data</h1>
+          <p className="mt-3 text-sm leading-6 text-muted">
+            Add videos and supporting documents together. A ZIP is opened, and each file inside is sorted into videos or documents.
+          </p>
+            <div className="mt-8 space-y-8">
             <DogPanel dogs={dogs} onChange={setDogs} />
             {dogs.length > 0 && videos.length > 0 ? (
               <div className="space-y-3">

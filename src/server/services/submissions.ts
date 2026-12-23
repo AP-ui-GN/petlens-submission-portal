@@ -102,7 +102,7 @@ async function insertSubmission(
   }
   const researcher = await client.query<{ id: string }>(
     `INSERT INTO researchers (email, full_name) VALUES ($1, $2)
-     ON CONFLICT (email) DO UPDATE SET full_name = EXCLUDED.full_name, last_seen_at = now()
+     ON CONFLICT (email) DO UPDATE SET last_seen_at = now()
      RETURNING id`,
     [input.email, input.fullName],
   );
@@ -277,12 +277,18 @@ export async function finalizePortalSubmission(input: {
   const documentCount = Number(counts.rows[0]?.documents ?? 0);
   const archiveCount = Number(counts.rows[0]?.archives ?? 0);
   const storedInDrive = Number(counts.rows[0]?.drive_files ?? 0) > 0;
+  const failedUploads = await getPool().query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count FROM upload_sessions
+     WHERE submission_id = $1 AND status IN ('failed', 'aborted', 'expired')`,
+    [access.id],
+  );
+  const failedCount = Math.max(input.failedCount, Number(failedUploads.rows[0]?.count ?? 0));
   const receipt = {
     videoCount,
     documentCount,
     archiveCount,
     storedInDrive,
-    failedCount: input.failedCount,
+    failedCount,
     organizationName: input.record.organizationName,
   };
   if (existing.rows[0]?.intake_status === "finalized") {
@@ -304,7 +310,7 @@ export async function finalizePortalSubmission(input: {
     [access.id],
   );
   if (pendingArchive.rowCount) throw new SubmissionNotSaved("Archive extraction is not finished. Nothing was changed.");
-  const partial = input.failedCount > 0;
+  const partial = failedCount > 0;
   await withTransaction(async (client) => {
     const locked = await client.query<{ intake_status: string }>(
       "SELECT intake_status FROM submissions WHERE id = $1 FOR UPDATE",
