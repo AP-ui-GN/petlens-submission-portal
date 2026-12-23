@@ -103,9 +103,9 @@ describe("worker recovery", () => {
     });
     await recordChunk(session.id, 4, "local-clip");
     const video = await getPool().query<{ id: string }>("SELECT id::text FROM videos WHERE client_file_key = $1", [key]);
-    await assert.rejects(() => probeVideo(Number(video.rows[0]?.id)), /unavailable/);
+    await probeVideo(Number(video.rows[0]?.id));
     const metadata = await getPool().query<{ status: string }>("SELECT status FROM video_technical_metadata WHERE video_id = $1", [video.rows[0]?.id]);
-    assert.equal(metadata.rows[0]?.status, "failed");
+    assert.equal(metadata.rows[0]?.status, "unsupported");
     const queued = await getPool().query<{ count: string }>("SELECT COUNT(*)::text AS count FROM jobs WHERE kind = 'video.probe'");
     assert.equal(queued.rows[0]?.count, "1");
   });

@@ -340,7 +340,7 @@ export async function extractStoredArchive(
     let failed = extracted.length === 0;
     for (const [index, entry] of extracted.entries()) {
       const assigned = keys[index];
-      if (!entry.path || entry.message || !assigned) {
+      if (!entry.path || entry.message || !assigned || assigned.clientFileKey === row.client_file_key) {
         failed = true;
         continue;
       }

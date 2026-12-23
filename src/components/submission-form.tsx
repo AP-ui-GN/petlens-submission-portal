@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, FileText, FileVideo, Upload } from "lucide-react";
 import { ConsentStep } from "@/components/consent-step";
 import { DogPanel, type DogDraft } from "@/components/dog-panel";
@@ -28,6 +28,7 @@ type LocalFile = QueueItem & {
   uploadedBytes: number;
   kind: "video" | "document";
   clientFileKey: string;
+  archiveKey?: string;
 };
 
 type RejectedFile = {
@@ -57,8 +58,11 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [notes, setNotes] = useState("");
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const storedReceipt = useSyncExternalStore(subscribeReceipt, readReceiptSnapshot, () => null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Extract<SubmitResponse, { saved: true }> | null>(null);
+  const shownReceipt = receipt ?? storedReceipt;
+  const shownId = confirmedId ?? shownReceipt?.submissionId ?? null;
   const [consent, setConsent] = useState(false);
   const [consentBody, setConsentBody] = useState<string | null>(null);
   const [consentVersionId, setConsentVersionId] = useState<number | null>(null);
@@ -216,6 +220,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       setAwaitingPartial(false);
       setReceipt(saved);
       setConfirmedId(saved.submissionId);
+      sessionStorage.setItem("petlens-receipt", JSON.stringify(saved));
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
     } finally {
@@ -269,6 +274,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       setAwaitingPartial(false);
       setReceipt(saved);
       setConfirmedId(saved.submissionId);
+      sessionStorage.setItem("petlens-receipt", JSON.stringify(saved));
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
     } finally {
@@ -388,7 +394,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     return result;
   }
 
-  if (confirmedId && receipt) {
+  if (shownId && shownReceipt) {
     return (
       <FormFrame step={2}>
         <h1 className="text-2xl font-semibold text-navy">Submission received</h1>
@@ -396,22 +402,38 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
           PetLens has received this submission. It has not been reviewed, approved, or added to the research dataset.
         </p>
         <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
-          <SummaryItem label="Submission ID" value={receipt.submissionId} />
-          <SummaryItem label="Organization" value={receipt.organizationName || "Not recorded"} />
-          <SummaryItem label="Videos received" value={String(receipt.videoCount)} />
-          <SummaryItem label="Documents received" value={String(receipt.documentCount)} />
-          <SummaryItem label="Archives received" value={String(receipt.archiveCount)} />
-          <SummaryItem label="Files still needing attention" value={String(receipt.failedCount)} />
-          <SummaryItem label="Storage" value={receipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
+          <SummaryItem label="Submission ID" value={shownReceipt.submissionId} />
+          <SummaryItem label="Organization" value={shownReceipt.organizationName || "Not recorded"} />
+          <SummaryItem label="Videos received" value={String(shownReceipt.videoCount)} />
+          <SummaryItem label="Documents received" value={String(shownReceipt.documentCount)} />
+          <SummaryItem label="Archives received" value={String(shownReceipt.archiveCount)} />
+          <SummaryItem label="Files still needing attention" value={String(shownReceipt.failedCount)} />
+          <SummaryItem label="Storage" value={shownReceipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
           <SummaryItem
             label="Spreadsheet"
-            value={receipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
+            value={shownReceipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
           />
           <SummaryItem label="Status" value="Received, awaiting review" />
         </dl>
         <p className="mt-6 text-sm leading-6 text-muted">
           An administrator reviews the files next. Receiving an upload does not approve it for research use.
         </p>
+        <div className="mt-6">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              sessionStorage.removeItem("petlens-receipt");
+              sessionStorage.removeItem("petlens-submission-id");
+              sessionStorage.removeItem("petlens-upload-token");
+              sessionStorage.removeItem("petlens-idempotency-key");
+              sessionStorage.removeItem("petlens-file-keys");
+              window.location.reload();
+            }}
+          >
+            Start another submission
+          </Button>
+        </div>
       </FormFrame>
     );
   }
@@ -529,8 +551,8 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                 </div>
                 <div className="max-h-80 space-y-2 overflow-y-auto border border-line bg-white p-3">
                   {videos.map((video) => (
-                    <label key={video.clientFileKey} className="grid grid-cols-[minmax(0,1fr)_12rem] items-center gap-3 text-sm">
-                      <span className="truncate" title={video.name}>
+                    <label key={video.clientFileKey} className="grid gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-center sm:gap-3">
+                      <span className="min-w-0 break-all sm:truncate" title={video.name}>
                         {video.name}
                       </span>
                       <select
@@ -696,7 +718,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                 <SummaryItem label="Field" value={researcher.fieldOfResearch} />
                 <SummaryItem label="Video count" value={String(videos.length)} />
                 <SummaryItem label="Document count" value={String(documents.length)} />
-                <SummaryItem label="Dogs" value={dogs.length === 0 ? "None added" : dogs.map((dog) => dog.label.trim() || "Unlabeled dog").join(", ")} />
+                <SummaryItem label="Dogs" value={dogs.length === 0 ? "None added" : dogs.map((dog, index) => dog.label.trim() || `Dog ${index + 1}`).join(", ")} />
                 <SummaryItem label="Additional researchers" value={contributors.length === 0 ? "None added" : contributors.map((person) => person.fullName.trim() || "Unnamed researcher").join(", ")} />
                 <SummaryItem label="Notes" value={notes.trim() || "Not entered"} />
               </dl>
@@ -881,7 +903,7 @@ async function classifyBrowserFile(file: File, nextKey: (name: string) => string
     }
     try {
       const entries = await listZipEntries(file);
-      return entriesToQueue(file, sourceKey, entries, nextKey, clientKey);
+      return entriesToQueue(file, sourceKey, entries, nextKey, clientKey, clientKey(file.name));
     } catch {
       return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey, clientKey(file.name))], documents: [], rejected: [] };
     }
@@ -902,6 +924,7 @@ function entriesToQueue(
   entries: { name: string; uncompressedSize: number }[],
   nextKey: (name: string) => string,
   clientKey: (entryName: string) => string,
+  archiveKey: string,
 ) {
   const videos: LocalFile[] = [];
   const documents: LocalFile[] = [];
@@ -918,7 +941,7 @@ function entriesToQueue(
       rejected.push({ key: nextKey(name), name, reason: classified.reason });
       continue;
     }
-    const item = queuedFile(file, sourceKey, name, entry.uncompressedSize, classified.kind, nextKey, clientKey(name));
+    const item = queuedFile(file, sourceKey, name, entry.uncompressedSize, classified.kind, nextKey, clientKey(name), archiveKey);
     if (classified.kind === "video") videos.push(item);
     else documents.push(item);
   }
@@ -936,6 +959,7 @@ function queuedFile(
   kind: "video" | "document",
   nextKey: (name: string) => string,
   clientFileKey: string,
+  archiveKey?: string,
 ): LocalFile {
   return {
     key: nextKey(name),
@@ -949,6 +973,7 @@ function queuedFile(
     uploadedBytes: 0,
     kind,
     clientFileKey,
+    archiveKey,
   };
 }
 
@@ -1006,7 +1031,7 @@ function uploadZip(submissionId: string, token: string, source: LocalFile, group
     const form = new FormData();
     form.set("submissionId", submissionId);
     form.set("uploadToken", token);
-    form.set("clientFileKey", source.clientFileKey);
+    form.set("clientFileKey", source.archiveKey ?? source.clientFileKey);
     form.set("entries", JSON.stringify(grouped.map((item) => ({ name: item.name, clientFileKey: item.clientFileKey }))));
     form.set("size", String(source.file.size));
     form.append("file", source.file, source.sourceName);
@@ -1041,6 +1066,7 @@ async function waitForArchiveEntries(submissionId: string, token: string, groupe
     };
     const failed = body.archives?.find((archive) => archive.status === "failed" || archive.status === "rejected");
     if (failed) throw new Error(failed.message || "Archive extraction failed.");
+    const pending = body.archives?.some((archive) => archive.status !== "extracted" && archive.status !== "rejected");
     const uploads = body.uploads ?? [];
     const outcomes = grouped.map((item) => {
       const stored = uploads.find((upload) => upload.clientFileKey === item.clientFileKey && upload.complete && upload.fileId);
@@ -1053,7 +1079,7 @@ async function waitForArchiveEntries(submissionId: string, token: string, groupe
         message: stored ? undefined : "Archive extraction is not finished.",
       };
     });
-    if (outcomes.every((item) => item.ok)) return outcomes;
+    if (!pending && outcomes.every((item) => item.ok)) return outcomes;
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   throw new Error("Archive extraction is not finished.");
@@ -1144,6 +1170,28 @@ function Count({ label, value }: { label: string; value: string }) {
       <dd className="mt-1 font-semibold text-navy">{value}</dd>
     </div>
   );
+}
+
+let receiptCache: { raw: string | null; value: Extract<SubmitResponse, { saved: true }> | null } = { raw: null, value: null };
+
+function subscribeReceipt() {
+  return () => undefined;
+}
+
+function readReceiptSnapshot() {
+  const raw = sessionStorage.getItem("petlens-receipt");
+  if (raw === receiptCache.raw) return receiptCache.value;
+  let value: Extract<SubmitResponse, { saved: true }> | null = null;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Extract<SubmitResponse, { saved: true }>;
+      if (parsed.saved && parsed.submissionId) value = parsed;
+    } catch {
+      sessionStorage.removeItem("petlens-receipt");
+    }
+  }
+  receiptCache = { raw, value };
+  return value;
 }
 
 function SummaryItem({ label, value }: { label: string; value: string }) {

@@ -60,6 +60,13 @@ export async function probeVideo(videoId: number, runner?: (filePath: string) =>
     await getPool().query("UPDATE video_technical_metadata SET status = 'unsupported', last_error = 'No stored file' WHERE video_id = $1", [videoId]);
     return;
   }
+  if (row.provider_object_id?.startsWith("local-")) {
+    await getPool().query(
+      "UPDATE video_technical_metadata SET status = 'unsupported', last_error = 'The stored file is not on this machine.' WHERE video_id = $1",
+      [videoId],
+    );
+    return;
+  }
   let directory: string | null = null;
   try {
     const probed = runner ? await runner("") : await probeStoredFile(row.provider_object_id, (value) => {
