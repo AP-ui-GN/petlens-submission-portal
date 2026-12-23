@@ -96,7 +96,7 @@ async function writePreserving(sheetId: string, token: string, tab: TabName, exp
   });
   const values = [expected, ...rows, ...preserved];
   if (sameValues(current, values)) return;
-  await ensureSheetRows(token, sheetId, tab, values.length, fetchImpl);
+  await ensureSheetRows(token, sheetId, tab, values.length, fetchImpl, values[0]?.length ?? 0);
   for (let start = 0; start < values.length; start += 500) {
     const chunk = values.slice(start, start + 500);
     await googleJson(

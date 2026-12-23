@@ -11,7 +11,7 @@ import { enforceRateLimit } from "@/server/rate-limit";
 import { captchaAllows } from "@/server/security/captcha";
 import { productionIntakeBlock } from "@/server/services/consent";
 import { createResearchSubmission, finalizePortalSubmission, prepareDriveTree } from "@/server/services/submissions";
-import { updateDocumentMetadata, updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
+import { replaceSubmissionContributors, updateDocumentMetadata, updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
 import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
 import { uploadOneFile } from "@/server/submissions";
 
@@ -137,6 +137,20 @@ async function handleJson(request: Request) {
           cameraAngleStatus: statusSchema.safeParse(item.cameraAngleStatus).data as FieldStatus | undefined,
           isSlowMotion: typeof item.isSlowMotion === "boolean" ? item.isSlowMotion : null,
           isSlowMotionStatus: statusSchema.safeParse(item.isSlowMotionStatus).data as FieldStatus | undefined,
+          movementDirectionCode: typeof item.movementDirectionCode === "string" ? item.movementDirectionCode : null,
+          movementDirectionStatus: statusSchema.safeParse(item.movementDirectionStatus).data as FieldStatus | undefined,
+          visibleLimbs: typeof item.visibleLimbs === "string" ? item.visibleLimbs : null,
+          visibleLimbsStatus: statusSchema.safeParse(item.visibleLimbsStatus).data as FieldStatus | undefined,
+          wholeDogVisible: typeof item.wholeDogVisible === "boolean" ? item.wholeDogVisible : null,
+          wholeDogVisibleStatus: statusSchema.safeParse(item.wholeDogVisibleStatus).data as FieldStatus | undefined,
+          cameraPositionCode: typeof item.cameraPositionCode === "string" ? item.cameraPositionCode : null,
+          cameraPositionStatus: statusSchema.safeParse(item.cameraPositionStatus).data as FieldStatus | undefined,
+          videoQualityCode: typeof item.videoQualityCode === "string" ? item.videoQualityCode : null,
+          videoQualityStatus: statusSchema.safeParse(item.videoQualityStatus).data as FieldStatus | undefined,
+          lightingCode: typeof item.lightingCode === "string" ? item.lightingCode : null,
+          lightingStatus: statusSchema.safeParse(item.lightingStatus).data as FieldStatus | undefined,
+          recordingDevice: typeof item.recordingDevice === "string" ? item.recordingDevice : null,
+          recordingDeviceStatus: statusSchema.safeParse(item.recordingDeviceStatus).data as FieldStatus | undefined,
         });
       }
       for (const document of documents) {
@@ -148,6 +162,16 @@ async function handleJson(request: Request) {
           description: typeof item.description === "string" ? item.description : null,
         });
       }
+      const contributors = Array.isArray(body.contributors) ? body.contributors : [];
+      await replaceSubmissionContributors(
+        access.id,
+        contributors.flatMap((entry) => {
+          if (!entry || typeof entry !== "object") return [];
+          const item = entry as Record<string, unknown>;
+          if (typeof item.fullName !== "string" || typeof item.role !== "string") return [];
+          return [{ fullName: item.fullName, email: typeof item.email === "string" ? item.email : null, role: item.role }];
+        }),
+      );
       if (intent === "metadata") return NextResponse.json({ ok: true, saved: false, connected: true, submissionId });
       const failedCount = typeof body.failedCount === "number" && body.failedCount > 0 ? Math.floor(body.failedCount) : 0;
       const saved = await finalizePortalSubmission({

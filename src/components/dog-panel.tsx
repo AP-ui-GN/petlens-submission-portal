@@ -16,6 +16,7 @@ export type DogDraft = {
   weightKg: string;
   weightStatus: FieldStatus;
   claimedDogPublicId: string;
+  notes: string;
 };
 
 const STATUSES: FieldStatus[] = ["not_provided", "unknown", "provided", "not_applicable"];
@@ -40,6 +41,7 @@ export function DogPanel({
         weightKg: "",
         weightStatus: "not_provided",
         claimedDogPublicId: "",
+        notes: "",
       },
     ]);
   }
@@ -97,6 +99,15 @@ export function DogPanel({
                 value={dog.claimedDogPublicId}
                 placeholder="DOG-000001"
                 onChange={(event) => update(dog.clientRef, { claimedDogPublicId: event.target.value })}
+              />
+            </div>
+            <div className="space-y-1.5 sm:col-span-3">
+              <Label htmlFor={`dog-notes-${dog.clientRef}`}>Identifying notes</Label>
+              <Input
+                id={`dog-notes-${dog.clientRef}`}
+                value={dog.notes}
+                placeholder="Optional. Leave blank if none."
+                onChange={(event) => update(dog.clientRef, { notes: event.target.value })}
               />
             </div>
           </div>

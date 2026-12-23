@@ -49,6 +49,58 @@ describe("archive finalization gate", () => {
     const intake = await getPool().query<{ intake_status: string }>("SELECT intake_status FROM submissions WHERE public_id = $1", [created.submissionId]);
     assert.notEqual(intake.rows[0]?.intake_status, "finalized");
   });
+
+  it("does not leave a rejected ZIP upload blocking finalization", async () => {
+    await resetDatabase();
+    process.env.PETLENS_SKIP_DRIVE = "1";
+    const created = await sampleSubmission("archive-reject");
+    const videoKey = crypto.randomUUID();
+    const videoBytes = Buffer.from("ftyp-video-bytes");
+    const badZip = Buffer.from("not-a-zip");
+    const video = await uploadOneFile({
+      config: null,
+      limits: readUploadLimits(),
+      request: multipart({
+        submissionId: created.submissionId,
+        uploadToken: created.uploadToken ?? "",
+        clientFileKey: videoKey,
+        size: String(videoBytes.byteLength),
+      }, "clip.mp4", videoBytes),
+    });
+    assert.equal(video.ok, true);
+    const rejected = await uploadOneFile({
+      config: null,
+      limits: readUploadLimits(),
+      request: multipart({
+        submissionId: created.submissionId,
+        uploadToken: created.uploadToken ?? "",
+        clientFileKey: crypto.randomUUID(),
+        size: String(badZip.byteLength),
+      }, "bad.zip", badZip),
+    });
+    assert.equal(rejected.ok, false);
+    const session = await getPool().query<{ status: string }>(
+      `SELECT status FROM upload_sessions u JOIN submissions s ON s.id = u.submission_id
+       WHERE s.public_id = $1 AND u.original_filename = 'bad.zip'`,
+      [created.submissionId],
+    );
+    assert.equal(["reserved", "uploading", "finalizing"].includes(session.rows[0]?.status ?? ""), false);
+    const saved = await finalizePortalSubmission({
+      config: null,
+      submissionId: created.submissionId,
+      uploadToken: created.uploadToken ?? "",
+      failedCount: 1,
+      record: {
+        fullName: "Ruth Chen",
+        email: "r.chen.archive-reject@northbank.edu",
+        organizationName: "Northbank",
+        fieldOfResearch: "Gait",
+        researchDetails: "Side view.",
+        notes: "A Labrador is short-striding. The protocol covers the walkway. Side videos show the stride.",
+      },
+    });
+    assert.equal(saved.alreadyFinalized, false);
+  });
 });
 
 function multipart(fields: Record<string, string>, filename: string, file: Buffer) {

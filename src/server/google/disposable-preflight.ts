@@ -27,10 +27,14 @@ const EXPECTED_HEADERS: Record<string, readonly string[]> = {
     "Recording date", "Recording date status", "Surface", "Surface status", "Camera angle", "Camera angle status",
     "Gait", "Gait status", "Slow motion", "Slow motion status", "Duration ms", "Width", "Height", "FPS",
     "Drive file id", "Drive link", "SHA-256",
+    "Movement direction", "Movement direction status", "Visible limbs", "Visible limbs status",
+    "Whole dog visible", "Whole dog visible status", "Camera position", "Camera position status",
+    "Video quality", "Video quality status", "Lighting", "Lighting status",
+    "Recording device", "Recording device status",
   ],
   "DOCUMENT INVENTORY": ["Document ID", "Submission ID", "Original filename", "Category", "Description", "File size", "Drive file id", "Drive link", "SHA-256"],
   "DOG INVENTORY": ["Dog ID", "Status", "Confirmed breed", "Entry count"],
-  "DOG ENTRIES": ["Dog ID", "Submission ID", "Label", "Claimed Dog ID", "Breed", "Breed status", "Age months", "Age status", "Weight kg", "Weight status", "Video IDs"],
+  "DOG ENTRIES": ["Dog ID", "Submission ID", "Label", "Claimed Dog ID", "Breed", "Breed status", "Age months", "Age status", "Weight kg", "Weight status", "Video IDs", "Notes"],
   "ARCHIVE INVENTORY": ["Archive row", "Submission ID", "Status", "Original filename", "Drive file id", "Drive link", "SHA-256"],
 };
 
@@ -107,7 +111,7 @@ export async function runDisposablePreflight(fetchImpl: typeof fetch = fetch, en
     const expected = EXPECTED_HEADERS[tab];
     if (!expected) continue;
     const header = await readHeader(config, token, tab, fetchImpl);
-    if (header.some((cell) => cell.trim()) && !sameHeader(header, expected)) {
+    if (header.some((cell) => cell.trim()) && !sameHeader(header, expected) && !upgradeableHeader(tab, header)) {
       throw new SubmissionNotSaved(`The disposable sheet tab ${tab} has a different header. Nothing was saved.`);
     }
   }
@@ -149,6 +153,25 @@ async function readHeader(config: GoogleConfig, token: string, tab: string, fetc
 
 function sameHeader(current: string[], expected: readonly string[]) {
   return current.length === expected.length && expected.every((cell, index) => current[index] === cell);
+}
+
+function upgradeableHeader(tab: string, header: string[]) {
+  const previous: Record<string, readonly (readonly string[])[]> = {
+    "VIDEO INVENTORY": [
+      ["Video ID", "Submission ID", "Original filename", "Review", "Drive file id", "Drive link", "SHA-256"],
+      [
+        "Video ID", "Submission ID", "Dog ID", "Original filename", "File size", "Review",
+        "Recording date", "Recording date status", "Surface", "Surface status", "Camera angle", "Camera angle status",
+        "Gait", "Gait status", "Slow motion", "Slow motion status", "Duration ms", "Width", "Height", "FPS",
+        "Drive file id", "Drive link", "SHA-256",
+      ],
+    ],
+    "DOG ENTRIES": [
+      ["Dog ID", "Submission ID", "Label", "Claimed Dog ID"],
+      ["Dog ID", "Submission ID", "Label", "Claimed Dog ID", "Breed", "Breed status", "Age months", "Age status", "Weight kg", "Weight status", "Video IDs"],
+    ],
+  };
+  return (previous[tab] ?? []).some((candidate) => sameHeader(header, candidate));
 }
 
 export function expectedDisposableAccount() {

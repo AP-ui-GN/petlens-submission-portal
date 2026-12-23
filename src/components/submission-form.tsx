@@ -69,7 +69,8 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [fileDogs, setFileDogs] = useState<Record<string, string>>({});
   const [videoMeta, setVideoMeta] = useState<Record<string, VideoMeta>>({});
   const [documentMeta, setDocumentMeta] = useState<Record<string, DocumentMeta>>({});
-  const [catalog, setCatalog] = useState<Catalog>({ surfaces: [], cameraAngles: [], gaitTypes: [], documentCategories: [] });
+  const [catalog, setCatalog] = useState<Catalog>({ surfaces: [], cameraAngles: [], gaitTypes: [], documentCategories: [], movementDirections: [], cameraPositions: [], videoQualities: [], lightingConditions: [] });
+  const [contributors, setContributors] = useState<Array<{ fullName: string; email: string; role: string }>>([]);
   const [pending, setPending] = useState(false);
   const [awaitingPartial, setAwaitingPartial] = useState(false);
   const submissionRef = useRef<string | null>(null);
@@ -82,6 +83,35 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     if (saved && isSubmissionPublicId(saved)) submissionRef.current = saved;
     tokenRef.current = sessionStorage.getItem("petlens-upload-token");
     idempotencyRef.current = sessionStorage.getItem("petlens-idempotency-key");
+    if (submissionRef.current && tokenRef.current) {
+      void fetch(`/api/uploads?submissionId=${encodeURIComponent(submissionRef.current)}`, {
+        headers: { "x-petlens-upload-token": tokenRef.current },
+      })
+        .then((response) => response.json())
+        .then((body: { uploads?: Array<{ clientFileKey?: string; name?: string; size?: number; category?: string; complete?: boolean; fileId?: string | null }> }) => {
+          const restored = (body.uploads ?? []).flatMap((upload) => {
+            if (!upload.complete || !upload.clientFileKey || !upload.name) return [];
+            const kind: "video" | "document" = upload.category === "document" ? "document" : "video";
+            const file = new File([], upload.name);
+            return [{
+              key: upload.clientFileKey,
+              name: upload.name,
+              sourceKey: upload.clientFileKey,
+              sourceName: upload.name,
+              file,
+              size: upload.size ?? 0,
+              uploadedBytes: upload.size ?? 0,
+              kind,
+              clientFileKey: upload.clientFileKey,
+              status: "uploaded" as const,
+              error: null,
+              driveFileId: upload.fileId ?? undefined,
+            }];
+          });
+          if (restored.length > 0 && filesRef.current.length === 0) publish(restored);
+        })
+        .catch(() => undefined);
+    }
     void fetch("/api/research-catalog")
       .then((response) => response.json())
       .then((body: Catalog) => setCatalog(body))
@@ -325,6 +355,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       weightKg: dog.weightStatus === "provided" && dog.weightKg ? Number(dog.weightKg) : null,
       weightKgStatus: dog.weightStatus,
       claimedDogPublicId: dog.claimedDogPublicId || null,
+      notes: dog.notes.trim() || null,
       files: Object.entries(fileDogs)
         .filter(([, dogRef]) => dogRef === dog.clientRef)
         .map(([clientFileKey]) => clientFileKey),
@@ -346,6 +377,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
         dogs: dogPlans,
         videos: videoPlans,
         documents: documentPlans,
+        contributors,
       }),
     });
     const result = (await response.json()) as SubmitResponse;
@@ -453,6 +485,30 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
             Add videos and supporting documents together. A ZIP is opened, and each file inside is sorted into videos or documents.
           </p>
             <div className="mt-8 space-y-8">
+            <section className="border border-line" aria-label="Additional researchers">
+              <div className="border-b border-line px-4 py-4">
+                <h2 className="text-sm font-semibold text-navy">Additional researchers</h2>
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  Optional. The contact above remains the person responsible for this submission. Add a principal investigator, contributor, or research assistant only when that person should be recorded.
+                </p>
+              </div>
+              <div className="space-y-3 p-4">
+                {contributors.map((contributor, index) => (
+                  <div key={`${contributor.role}-${index}`} className="grid gap-2 sm:grid-cols-3">
+                    <input className="border border-line px-2 py-1" placeholder="Full name" value={contributor.fullName} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, fullName: event.target.value } : item))} />
+                    <input className="border border-line px-2 py-1" placeholder="Email, if known" value={contributor.email} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, email: event.target.value } : item))} />
+                    <select className="border border-line bg-white px-2 py-1" value={contributor.role} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))}>
+                      <option value="principal_investigator">Principal investigator</option>
+                      <option value="contributor">Contributor</option>
+                      <option value="research_assistant">Research assistant</option>
+                    </select>
+                  </div>
+                ))}
+                <button type="button" className="border border-line px-3 py-1 text-sm" onClick={() => setContributors((current) => [...current, { fullName: "", email: "", role: "contributor" }])}>
+                  Add researcher
+                </button>
+              </div>
+            </section>
             <DogPanel dogs={dogs} onChange={setDogs} />
             {dogs.length > 0 && videos.length > 0 ? (
               <div className="space-y-3">
@@ -1101,6 +1157,10 @@ type Catalog = {
   cameraAngles: Array<{ code: string; label: string }>;
   gaitTypes: Array<{ code: string; label: string }>;
   documentCategories: Array<{ code: string; label: string }>;
+  movementDirections: Array<{ code: string; label: string }>;
+  cameraPositions: Array<{ code: string; label: string }>;
+  videoQualities: Array<{ code: string; label: string }>;
+  lightingConditions: Array<{ code: string; label: string }>;
 };
 type VideoMeta = {
   recordedOn: string | null;
@@ -1113,6 +1173,20 @@ type VideoMeta = {
   gaitTypeStatus: FieldStatus;
   isSlowMotion: boolean | null;
   isSlowMotionStatus: FieldStatus;
+  movementDirectionCode: string | null;
+  movementDirectionStatus: FieldStatus;
+  visibleLimbs: string | null;
+  visibleLimbsStatus: FieldStatus;
+  wholeDogVisible: boolean | null;
+  wholeDogVisibleStatus: FieldStatus;
+  cameraPositionCode: string | null;
+  cameraPositionStatus: FieldStatus;
+  videoQualityCode: string | null;
+  videoQualityStatus: FieldStatus;
+  lightingCode: string | null;
+  lightingStatus: FieldStatus;
+  recordingDevice: string | null;
+  recordingDeviceStatus: FieldStatus;
 };
 type DocumentMeta = { categoryCode: string; description: string };
 
@@ -1128,6 +1202,20 @@ function emptyVideoMeta(): VideoMeta {
     gaitTypeStatus: "not_provided",
     isSlowMotion: null,
     isSlowMotionStatus: "not_provided",
+    movementDirectionCode: null,
+    movementDirectionStatus: "not_provided",
+    visibleLimbs: null,
+    visibleLimbsStatus: "not_provided",
+    wholeDogVisible: null,
+    wholeDogVisibleStatus: "not_provided",
+    cameraPositionCode: null,
+    cameraPositionStatus: "not_provided",
+    videoQualityCode: null,
+    videoQualityStatus: "not_provided",
+    lightingCode: null,
+    lightingStatus: "not_provided",
+    recordingDevice: null,
+    recordingDeviceStatus: "not_provided",
   };
 }
 
@@ -1182,6 +1270,84 @@ function VideoFields({
             <option value="yes">Yes</option>
             <option value="no">No</option>
           </select>
+        ) : null}
+      </label>
+      <CodeField label="Movement direction" status={value.movementDirectionStatus} code={value.movementDirectionCode} options={catalog.movementDirections ?? []} onChange={(movementDirectionStatus, movementDirectionCode) => onChange({ ...value, movementDirectionStatus, movementDirectionCode })} />
+      <CodeField label="Camera position" status={value.cameraPositionStatus} code={value.cameraPositionCode} options={catalog.cameraPositions ?? []} onChange={(cameraPositionStatus, cameraPositionCode) => onChange({ ...value, cameraPositionStatus, cameraPositionCode })} />
+      <CodeField label="Video quality" status={value.videoQualityStatus} code={value.videoQualityCode} options={catalog.videoQualities ?? []} onChange={(videoQualityStatus, videoQualityCode) => onChange({ ...value, videoQualityStatus, videoQualityCode })} />
+      <CodeField label="Lighting" status={value.lightingStatus} code={value.lightingCode} options={catalog.lightingConditions ?? []} onChange={(lightingStatus, lightingCode) => onChange({ ...value, lightingStatus, lightingCode })} />
+      <label className="grid gap-1">
+        Visible limbs
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.visibleLimbsStatus}
+          onChange={(event) => onChange({ ...value, visibleLimbsStatus: event.target.value as FieldStatus, visibleLimbs: event.target.value === "provided" ? value.visibleLimbs : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.visibleLimbsStatus === "provided" ? (
+          <span className="flex flex-wrap gap-3">
+            {[
+              ["front_left", "Front left"],
+              ["front_right", "Front right"],
+              ["hind_left", "Hind left"],
+              ["hind_right", "Hind right"],
+            ].map(([code, label]) => {
+              const selected = (value.visibleLimbs ?? "").split(",").filter(Boolean);
+              return (
+                <label key={code} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(code)}
+                    onChange={(event) => {
+                      const next = event.target.checked ? [...selected, code] : selected.filter((item) => item !== code);
+                      onChange({ ...value, visibleLimbs: next.sort().join(",") || null });
+                    }}
+                  />
+                  {label}
+                </label>
+              );
+            })}
+          </span>
+        ) : null}
+      </label>
+      <label className="grid gap-1">
+        Whole dog visible
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.wholeDogVisibleStatus}
+          onChange={(event) => onChange({ ...value, wholeDogVisibleStatus: event.target.value as FieldStatus, wholeDogVisible: event.target.value === "provided" ? value.wholeDogVisible : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.wholeDogVisibleStatus === "provided" ? (
+          <select className="border border-line bg-white px-2 py-1" value={value.wholeDogVisible == null ? "" : value.wholeDogVisible ? "yes" : "no"} onChange={(event) => onChange({ ...value, wholeDogVisible: event.target.value === "" ? null : event.target.value === "yes" })}>
+            <option value="">Choose</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        ) : null}
+      </label>
+      <label className="grid gap-1">
+        Recording device
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.recordingDeviceStatus}
+          onChange={(event) => onChange({ ...value, recordingDeviceStatus: event.target.value as FieldStatus, recordingDevice: event.target.value === "provided" ? value.recordingDevice : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.recordingDeviceStatus === "provided" ? (
+          <input className="border border-line px-2 py-1" value={value.recordingDevice ?? ""} onChange={(event) => onChange({ ...value, recordingDevice: event.target.value || null })} />
         ) : null}
       </label>
     </div>

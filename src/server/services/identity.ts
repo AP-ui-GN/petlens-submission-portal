@@ -12,10 +12,30 @@ function assertProvidedValue(label: string, status: FieldStatus, value: unknown)
   }
 }
 
-async function assertKnownCode(table: "surface_types" | "gait_types" | "camera_angles", status: FieldStatus, code: string | null | undefined) {
+type RecordingCodeTable =
+  | "surface_types"
+  | "gait_types"
+  | "camera_angles"
+  | "movement_directions"
+  | "camera_positions"
+  | "video_qualities"
+  | "lighting_conditions";
+
+const LIMB_CODES = ["front_left", "front_right", "hind_left", "hind_right"] as const;
+
+async function assertKnownCode(table: RecordingCodeTable, status: FieldStatus, code: string | null | undefined) {
   if (status !== "provided" || !code) return;
   const found = await getPool().query(`SELECT code FROM ${table} WHERE code = $1 AND is_active`, [code]);
   if (!found.rowCount) throw new Error("The recording code is not recognized. Nothing was changed.");
+}
+
+function normalizedLimbs(status: FieldStatus, value: string | null | undefined) {
+  if (status !== "provided") return null;
+  const limbs = [...new Set((value ?? "").split(",").map((part) => part.trim()).filter(Boolean))].sort();
+  if (limbs.length === 0 || limbs.some((limb) => !LIMB_CODES.includes(limb as (typeof LIMB_CODES)[number]))) {
+    throw new Error("The visible limbs are not recognized. Nothing was changed.");
+  }
+  return limbs.join(",");
 }
 
 export type DogPlan = {
@@ -258,6 +278,20 @@ export async function updateVideoMetadata(
     cameraAngleStatus?: FieldStatus;
     isSlowMotion?: boolean | null;
     isSlowMotionStatus?: FieldStatus;
+    movementDirectionCode?: string | null;
+    movementDirectionStatus?: FieldStatus;
+    visibleLimbs?: string | null;
+    visibleLimbsStatus?: FieldStatus;
+    wholeDogVisible?: boolean | null;
+    wholeDogVisibleStatus?: FieldStatus;
+    cameraPositionCode?: string | null;
+    cameraPositionStatus?: FieldStatus;
+    videoQualityCode?: string | null;
+    videoQualityStatus?: FieldStatus;
+    lightingCode?: string | null;
+    lightingStatus?: FieldStatus;
+    recordingDevice?: string | null;
+    recordingDeviceStatus?: FieldStatus;
     notes?: string | null;
   },
 ) {
@@ -266,6 +300,15 @@ export async function updateVideoMetadata(
   const gaitStatus = fields.gaitTypeStatus ?? "not_provided";
   const angleStatus = fields.cameraAngleStatus ?? "not_provided";
   const slowStatus = fields.isSlowMotionStatus ?? "not_provided";
+  const directionStatus = fields.movementDirectionStatus ?? "not_provided";
+  const limbsStatus = fields.visibleLimbsStatus ?? "not_provided";
+  const wholeDogStatus = fields.wholeDogVisibleStatus ?? "not_provided";
+  const positionStatus = fields.cameraPositionStatus ?? "not_provided";
+  const qualityStatus = fields.videoQualityStatus ?? "not_provided";
+  const lightingStatus = fields.lightingStatus ?? "not_provided";
+  const deviceStatus = fields.recordingDeviceStatus ?? "not_provided";
+  const limbs = normalizedLimbs(limbsStatus, fields.visibleLimbs);
+  const device = deviceStatus === "provided" ? fields.recordingDevice?.trim() || null : null;
   const submission = await getPool().query<{ intake_status: string }>(
     "SELECT intake_status FROM submissions WHERE id = $1",
     [submissionId],
@@ -278,9 +321,20 @@ export async function updateVideoMetadata(
   assertProvidedValue("gait", gaitStatus, fields.gaitTypeCode);
   assertProvidedValue("camera angle", angleStatus, fields.cameraAngleCode);
   assertProvidedValue("slow motion", slowStatus, fields.isSlowMotion);
+  assertProvidedValue("movement direction", directionStatus, fields.movementDirectionCode);
+  assertProvidedValue("visible limbs", limbsStatus, limbs);
+  assertProvidedValue("whole dog visibility", wholeDogStatus, fields.wholeDogVisible);
+  assertProvidedValue("camera position", positionStatus, fields.cameraPositionCode);
+  assertProvidedValue("video quality", qualityStatus, fields.videoQualityCode);
+  assertProvidedValue("lighting", lightingStatus, fields.lightingCode);
+  assertProvidedValue("recording device", deviceStatus, device);
   await assertKnownCode("surface_types", surfaceStatus, fields.surfaceCode);
   await assertKnownCode("gait_types", gaitStatus, fields.gaitTypeCode);
   await assertKnownCode("camera_angles", angleStatus, fields.cameraAngleCode);
+  await assertKnownCode("movement_directions", directionStatus, fields.movementDirectionCode);
+  await assertKnownCode("camera_positions", positionStatus, fields.cameraPositionCode);
+  await assertKnownCode("video_qualities", qualityStatus, fields.videoQualityCode);
+  await assertKnownCode("lighting_conditions", lightingStatus, fields.lightingCode);
   await getPool().query(
     `UPDATE videos SET
        recorded_on = $3, recorded_on_status = $4,
@@ -288,6 +342,13 @@ export async function updateVideoMetadata(
        gait_type_code = $7, gait_type_status = $8,
        camera_angle_code = $9, camera_angle_status = $10,
        is_slow_motion = $11, is_slow_motion_status = $12,
+       movement_direction_code = $14, movement_direction_status = $15,
+       visible_limbs = $16, visible_limbs_status = $17,
+       whole_dog_visible = $18, whole_dog_visible_status = $19,
+       camera_position_code = $20, camera_position_status = $21,
+       video_quality_code = $22, video_quality_status = $23,
+       lighting_code = $24, lighting_status = $25,
+       recording_device = $26, recording_device_status = $27,
        notes = COALESCE($13, notes), updated_at = now()
      WHERE submission_id = $1 AND client_file_key = $2
        AND EXISTS (SELECT 1 FROM submissions s WHERE s.id = $1 AND s.intake_status <> 'finalized')`,
@@ -305,6 +366,46 @@ export async function updateVideoMetadata(
       slowStatus === "provided" ? fields.isSlowMotion : null,
       slowStatus,
       fields.notes ?? null,
+      directionStatus === "provided" ? fields.movementDirectionCode : null,
+      directionStatus,
+      limbs,
+      limbsStatus,
+      wholeDogStatus === "provided" ? fields.wholeDogVisible : null,
+      wholeDogStatus,
+      positionStatus === "provided" ? fields.cameraPositionCode : null,
+      positionStatus,
+      qualityStatus === "provided" ? fields.videoQualityCode : null,
+      qualityStatus,
+      lightingStatus === "provided" ? fields.lightingCode : null,
+      lightingStatus,
+      device,
+      deviceStatus,
     ],
   );
+}
+
+export async function replaceSubmissionContributors(
+  submissionId: number,
+  contributors: { fullName: string; email?: string | null; role: string }[],
+) {
+  const submission = await getPool().query<{ intake_status: string }>(
+    "SELECT intake_status FROM submissions WHERE id = $1",
+    [submissionId],
+  );
+  if (submission.rows[0]?.intake_status === "finalized") {
+    throw new Error("This submission is finalized. Nothing was changed.");
+  }
+  const roles = new Set(["principal_investigator", "contributor", "research_assistant"]);
+  await getPool().query("DELETE FROM submission_contributors WHERE submission_id = $1", [submissionId]);
+  for (const contributor of contributors) {
+    const fullName = contributor.fullName.trim();
+    if (!fullName || !roles.has(contributor.role)) {
+      throw new Error("Each additional researcher needs a name and a recognized role. Nothing was changed.");
+    }
+    await getPool().query(
+      `INSERT INTO submission_contributors (submission_id, full_name, email, role)
+       VALUES ($1, $2, $3, $4)`,
+      [submissionId, fullName, contributor.email?.trim() || null, contributor.role],
+    );
+  }
 }

@@ -243,6 +243,23 @@ async function rejectStoredArchive(submissionId: string, clientFileKey: string |
      WHERE archives.submission_id = s.id AND s.public_id = $1 AND archives.client_file_key = $2 AND archives.status <> 'extracted'`,
     [submissionId, clientFileKey],
   );
+  const open = await getPool().query<{ id: string; submission_id: string; planned_size: string }>(
+    `SELECT u.id, u.submission_id::text, u.planned_size::text
+     FROM upload_sessions u
+     JOIN submissions s ON s.id = u.submission_id
+     WHERE s.public_id = $1 AND u.client_file_key = $2 AND u.status IN ('reserved', 'uploading', 'finalizing')`,
+    [submissionId, clientFileKey],
+  );
+  const session = open.rows[0];
+  if (!session) return;
+  await getPool().query(
+    "UPDATE upload_sessions SET status = 'failed', last_error = 'This file is not a valid ZIP archive.', updated_at = now() WHERE id = $1",
+    [session.id],
+  );
+  await getPool().query(
+    "UPDATE submissions SET reserved_bytes = GREATEST(reserved_bytes - $2, 0) WHERE id = $1",
+    [session.submission_id, Number(session.planned_size)],
+  );
 }
 
 async function queueArchiveExtraction(submissionId: string, clientFileKey: string | undefined, entries: string | undefined) {
