@@ -14,7 +14,7 @@ Live Google checks could not be repeated in this pass. Both the disposable refre
 | --- | --- |
 | Branch | `cursor/controlled-integration-readiness-e680` |
 | Starting commit | `b3c60c091a39a660c879679f63965c4096cd98e8` |
-| Ending commit | recorded by the local commit that contains this report |
+| Ending commit | `365225b00011b5544d0d7e6cdec088790b48c048` plus the follow-up commit that records this hash |
 | Push, merge, deploy | Not done |
 
 Changes since `391f0aa` are the gait-field migration, the disposable 1,000-video reconciliation, and the fixes in this report.
