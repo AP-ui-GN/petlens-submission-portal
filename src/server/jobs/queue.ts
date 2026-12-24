@@ -1,4 +1,21 @@
+import { randomBytes } from "node:crypto";
 import { getPool } from "@/server/db/pool";
+
+export const JOB_LEASE_MS = 2 * 60 * 1000;
+export const JOB_LEASE_RENEW_MS = 20 * 1000;
+
+export type ClaimedJob = {
+  id: number;
+  kind: string;
+  payload: Record<string, unknown>;
+  attempts: number;
+  maxAttempts: number;
+  leaseOwner: string;
+};
+
+export function newLeaseOwner() {
+  return randomBytes(16).toString("hex");
+}
 
 export async function enqueueJob(kind: string, payload: Record<string, unknown>, runAfter = new Date()) {
   const result = await getPool().query<{ id: string }>(
@@ -8,18 +25,34 @@ export async function enqueueJob(kind: string, payload: Record<string, unknown>,
   return Number(result.rows[0]?.id);
 }
 
-export async function claimJobs(limit = 5) {
-  const result = await getPool().query<{ id: string; kind: string; payload: Record<string, unknown>; attempts: number; max_attempts: number }>(
-    `UPDATE jobs SET status = 'running', locked_at = now(), attempts = attempts + 1
+export async function claimJobs(limit = 1, leaseOwner = newLeaseOwner()) {
+  const result = await getPool().query<{
+    id: string;
+    kind: string;
+    payload: Record<string, unknown>;
+    attempts: number;
+    max_attempts: number;
+    lease_owner: string;
+  }>(
+    `UPDATE jobs
+     SET status = 'running',
+         locked_at = now(),
+         attempts = attempts + 1,
+         lease_owner = $2,
+         lease_expires_at = now() + ($3 || ' milliseconds')::interval
      WHERE id IN (
        SELECT id FROM jobs
        WHERE status = 'queued' AND run_after <= now()
-       ORDER BY id
+       ORDER BY CASE kind
+         WHEN 'archive.extract' THEN 0
+         WHEN 'sheets.sync' THEN 1
+         ELSE 2
+       END, id
        FOR UPDATE SKIP LOCKED
        LIMIT $1
      )
-     RETURNING id, kind, payload, attempts, max_attempts`,
-    [limit],
+     RETURNING id, kind, payload, attempts, max_attempts, lease_owner`,
+    [limit, leaseOwner, String(JOB_LEASE_MS)],
   );
   return result.rows.map((row) => ({
     id: Number(row.id),
@@ -27,21 +60,39 @@ export async function claimJobs(limit = 5) {
     payload: row.payload,
     attempts: row.attempts,
     maxAttempts: row.max_attempts,
+    leaseOwner: row.lease_owner,
   }));
 }
 
-export async function recoverStuckJobs(olderThanMs = 15 * 60 * 1000) {
+export async function renewJobLease(id: number, leaseOwner: string) {
+  const result = await getPool().query(
+    `UPDATE jobs
+     SET locked_at = now(),
+         lease_expires_at = now() + ($3 || ' milliseconds')::interval
+     WHERE id = $1 AND status = 'running' AND lease_owner = $2
+     RETURNING id`,
+    [id, leaseOwner, String(JOB_LEASE_MS)],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+export async function recoverStuckJobs() {
   await getPool().query(
     `UPDATE jobs
-     SET status = 'queued', locked_at = NULL
-     WHERE status = 'running' AND locked_at < now() - ($1 || ' milliseconds')::interval`,
-    [String(olderThanMs)],
+     SET status = 'queued', locked_at = NULL, lease_owner = NULL, lease_expires_at = NULL
+     WHERE status = 'running'
+       AND (
+         (lease_expires_at IS NOT NULL AND lease_expires_at < now())
+         OR (lease_expires_at IS NULL AND locked_at < now() - interval '15 minutes')
+       )`,
   );
 }
 
 export async function requeueFailedJob(id: number) {
   const result = await getPool().query(
-    `UPDATE jobs SET status = 'queued', run_after = now(), locked_at = NULL, last_error = NULL
+    `UPDATE jobs
+     SET status = 'queued', run_after = now(), locked_at = NULL, attempts = 0, finished_at = NULL,
+         lease_owner = NULL, lease_expires_at = NULL
      WHERE id = $1 AND status = 'failed'
      RETURNING id`,
     [id],
@@ -49,23 +100,49 @@ export async function requeueFailedJob(id: number) {
   return (result.rowCount ?? 0) > 0;
 }
 
-export async function finishJob(id: number, error?: string) {
+export async function finishJob(id: number, leaseOwner: string, error?: string) {
   if (!error) {
-    await getPool().query("UPDATE jobs SET status = 'succeeded', finished_at = now(), last_error = NULL WHERE id = $1", [id]);
-    return;
-  }
-  const current = await getPool().query<{ attempts: number; max_attempts: number }>(
-    "SELECT attempts, max_attempts FROM jobs WHERE id = $1",
-    [id],
-  );
-  const row = current.rows[0];
-  if (row && row.attempts < row.max_attempts) {
-    const delaySeconds = Math.min(60 * 30, 2 ** row.attempts);
-    await getPool().query(
-      `UPDATE jobs SET status = 'queued', last_error = $2, run_after = now() + ($3 || ' seconds')::interval, locked_at = NULL WHERE id = $1`,
-      [id, error, String(delaySeconds)],
+    const result = await getPool().query(
+      `UPDATE jobs
+       SET status = 'succeeded', finished_at = now(), last_error = NULL, locked_at = NULL,
+           lease_owner = NULL, lease_expires_at = NULL
+       WHERE id = $1 AND status = 'running' AND lease_owner = $2
+       RETURNING id`,
+      [id, leaseOwner],
     );
-    return;
+    return (result.rowCount ?? 0) > 0;
   }
-  await getPool().query("UPDATE jobs SET status = 'failed', last_error = $2, finished_at = now() WHERE id = $1", [id, error]);
+  const owned = await getPool().query<{ attempts: number; max_attempts: number }>(
+    `SELECT attempts, max_attempts FROM jobs
+     WHERE id = $1 AND status = 'running' AND lease_owner = $2`,
+    [id, leaseOwner],
+  );
+  const row = owned.rows[0];
+  if (!row) return false;
+  await getPool().query(
+    `INSERT INTO job_attempts (job_id, attempt, error)
+     SELECT id, attempts, $3 FROM jobs WHERE id = $1 AND status = 'running' AND lease_owner = $2`,
+    [id, leaseOwner, error],
+  );
+  if (row.attempts < row.max_attempts) {
+    const delaySeconds = Math.min(60 * 30, 2 ** row.attempts);
+    const result = await getPool().query(
+      `UPDATE jobs
+       SET status = 'queued', last_error = $3, run_after = now() + ($4 || ' seconds')::interval,
+           locked_at = NULL, lease_owner = NULL, lease_expires_at = NULL
+       WHERE id = $1 AND status = 'running' AND lease_owner = $2
+       RETURNING id`,
+      [id, leaseOwner, error, String(delaySeconds)],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+  const result = await getPool().query(
+    `UPDATE jobs
+     SET status = 'failed', last_error = $3, finished_at = now(), locked_at = NULL,
+         lease_owner = NULL, lease_expires_at = NULL
+     WHERE id = $1 AND status = 'running' AND lease_owner = $2
+     RETURNING id`,
+    [id, leaseOwner, error],
+  );
+  return (result.rowCount ?? 0) > 0;
 }

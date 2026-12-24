@@ -327,20 +327,27 @@ async function startResumable(
   tags: Record<string, string>,
   fetchImpl: typeof fetch,
 ) {
-  const started = await fetchImpl("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${token}`,
-      "content-type": "application/json",
-      "x-upload-content-type": mime,
-      "x-upload-content-length": String(size),
-    },
-    body: JSON.stringify({
-      name,
-      parents: [parentId],
-      ...(Object.keys(tags).length > 0 ? { appProperties: { ...tags, pl: "1" } } : {}),
-    }),
-  });
+  const startUpload = () =>
+    fetchImpl("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "x-upload-content-type": mime,
+        "x-upload-content-length": String(size),
+      },
+      body: JSON.stringify({
+        name,
+        parents: [parentId],
+        ...(Object.keys(tags).length > 0 ? { appProperties: { ...tags, pl: "1" } } : {}),
+      }),
+    });
+  let started = await startUpload();
+  for (let attempt = 0; attempt < 3 && (started.status === 429 || started.status >= 500); attempt += 1) {
+    const waitMs = started.status === 429 ? 1000 * (attempt + 1) : 250 * (attempt + 1);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    started = await startUpload();
+  }
   const location = started.headers.get("location");
   if (!started.ok || !location) throw new SubmissionNotSaved(`Drive did not store ${name}. The submission was not recorded.`);
   return location;

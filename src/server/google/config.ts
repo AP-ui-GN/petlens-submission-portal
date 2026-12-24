@@ -24,6 +24,7 @@ export const SHEET_COLUMNS = [
   "Drive references",
   "status",
   "notes",
+  "Additional researchers",
 ] as const;
 
 export const NOT_CONNECTED_MESSAGE =

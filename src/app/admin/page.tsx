@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { adminFromSession, roleAllows } from "@/server/auth/admin";
+import { adminFromSession, isAdministrativeRole, roleAllows } from "@/server/auth/admin";
 import { recordingGaps } from "@/server/services/quality";
 import { getPool } from "@/server/db/pool";
 import { searchSubmissions, submissionDetail } from "@/server/services/admin-queries";
@@ -14,6 +14,16 @@ export default async function AdminPage({
   const params = await searchParams;
   const cookieStore = await cookies();
   const admin = await adminFromSession(cookieStore.get("petlens_admin")?.value);
+  if (admin && !isAdministrativeRole(admin.role)) {
+    return (
+      <main className="mx-auto max-w-xl px-6 py-16">
+        <h1 className="text-2xl font-semibold text-navy">PetLens review</h1>
+        <p className="mt-3 text-sm leading-6 text-muted">
+          This account cannot open submission records. Dataset access uses the authorized dataset API.
+        </p>
+      </main>
+    );
+  }
   if (!admin) {
     const dev = process.env.PETLENS_ADMIN_DEV_LOGIN === "1" && process.env.PETLENS_ENV !== "production";
     return (
@@ -115,11 +125,21 @@ export default async function AdminPage({
           <p className="mt-2">Consent {String(detail.submission.version_label ?? "missing")} at {String(detail.submission.accepted_at ?? "not recorded")}</p>
           <p className="mt-2">Permission catalog {Number(detail.submission.configured_permissions ?? 0) > 0 ? "configured" : "not configured"}. A blank permission on a video is not a grant.</p>
           <p className="mt-2 whitespace-pre-wrap">{String(detail.submission.notes ?? "")}</p>
+          <h3 className="mt-4 font-semibold text-navy">Additional researchers</h3>
+          {detail.contributors.length === 0 ? <p className="mt-2 text-muted">None recorded.</p> : (
+            <ul>
+              {detail.contributors.map((contributor) => (
+                <li key={`${String(contributor.role)}-${String(contributor.full_name)}`} className="mt-2">
+                  {String(contributor.full_name)} · {String(contributor.role).replaceAll("_", " ")} · {String(contributor.email ?? "email not provided")}
+                </li>
+              ))}
+            </ul>
+          )}
           <h3 className="mt-4 font-semibold text-navy">Dogs</h3>
           <ul>
             {detail.dogs.map((dog) => (
               <li key={String(dog.entry_id)} className="mt-2">
-                {String(dog.public_id)} · {String(dog.researcher_label ?? "unlabeled")} · claimed {String(dog.claimed_dog_public_id ?? "none")}
+                {String(dog.public_id)} · {String(dog.researcher_label ?? "unlabeled")} · breed {fieldText(dog.breed_reported_status, dog.breed_reported)} · age {fieldText(dog.age_months_status, dog.age_months)} · weight {fieldText(dog.weight_kg_status, dog.weight_kg)} · notes {String(dog.notes ?? "not provided")} · claimed {String(dog.claimed_dog_public_id ?? "none")}
                 {dog.pending_candidates ? ` · pending ${String(dog.pending_candidates)}` : ""}
                 {roleAllows(admin.role, "link") ? (
                   <form className="mt-1 flex flex-wrap gap-2" method="post" action="/api/admin/dogs">
@@ -145,6 +165,18 @@ export default async function AdminPage({
               return (
               <li key={String(video.public_id)} className="mt-2">
                 {String(video.public_id)} · {String(video.stored_name ?? video.original_filename ?? "")} · dog {String(video.dog_public_id ?? "none")} · review {String(video.review_status)} · files {String(video.organization_status ?? "not_requested")} · technical {String(video.technical_status ?? "not started")}
+                <span className="mt-1 block text-muted">
+                  date {fieldText(video.recorded_on_status, video.recorded_on)} · surface {fieldText(video.surface_status, video.surface_code)} · angle {fieldText(video.camera_angle_status, video.camera_angle_code)} · gait {fieldText(video.gait_type_status, video.gait_type_code)} · slow motion {fieldText(video.is_slow_motion_status, video.is_slow_motion)} · direction {fieldText(video.movement_direction_status, video.movement_direction_code)} · limbs {fieldText(video.visible_limbs_status, video.visible_limbs)} · whole dog {fieldText(video.whole_dog_visible_status, video.whole_dog_visible)} · position {fieldText(video.camera_position_status, video.camera_position_code)} · quality {fieldText(video.video_quality_status, video.video_quality_code)} · lighting {fieldText(video.lighting_status, video.lighting_code)} · device {fieldText(video.recording_device_status, video.recording_device)}
+                </span>
+                {roleAllows(admin.role, "review") ? (
+                  <form className="mt-1" method="post" action="/api/admin/records">
+                    <input type="hidden" name="csrf" value={csrf} />
+                    <input type="hidden" name="kind" value="video" />
+                    <input type="hidden" name="publicId" value={String(video.public_id)} />
+                    <input type="hidden" name="submission" value={String(detail.submission.public_id)} />
+                    <button className="border border-line px-2 py-1" type="submit">Remove from inventory</button>
+                  </form>
+                ) : null}
                 {gaps.missing.length > 0 ? ` · missing ${gaps.missing.join(", ")}` : ""}
                 {roleAllows(admin.role, "review") ? (
                   <form className="mt-1 flex flex-wrap gap-2" method="post" action="/api/admin/reviews">
@@ -167,7 +199,18 @@ export default async function AdminPage({
           <h3 className="mt-4 font-semibold text-navy">Documents and archives</h3>
           <ul>
             {detail.documents.map((document) => (
-              <li key={String(document.public_id)}>{String(document.public_id)} · {String(document.original_filename ?? "")}</li>
+              <li key={String(document.public_id)}>
+                {String(document.public_id)} · {String(document.original_filename ?? "")}
+                {roleAllows(admin.role, "review") ? (
+                  <form className="mt-1" method="post" action="/api/admin/records">
+                    <input type="hidden" name="csrf" value={csrf} />
+                    <input type="hidden" name="kind" value="document" />
+                    <input type="hidden" name="publicId" value={String(document.public_id)} />
+                    <input type="hidden" name="submission" value={String(detail.submission.public_id)} />
+                    <button className="border border-line px-2 py-1" type="submit">Remove from inventory</button>
+                  </form>
+                ) : null}
+              </li>
             ))}
             {detail.archives.map((archive) => (
               <li key={String(archive.id)}>Archive {String(archive.id)} · {String(archive.original_filename ?? "")} · {String(archive.status)}</li>
@@ -185,6 +228,7 @@ export default async function AdminPage({
             ))}
           </ul>
           {roleAllows(admin.role, "review") ? <FailedJobs csrf={csrf} submission={String(detail.submission.public_id)} /> : null}
+          <SyncAttempts submissionPublicId={String(detail.submission.public_id)} />
         </section>
       ) : null}
     </main>
@@ -211,29 +255,45 @@ function videoGaps(video: Record<string, unknown>) {
     gaitStatus: String(video.gait_type_status ?? "not_provided"),
     slowMotionStatus: String(video.is_slow_motion_status ?? "not_provided"),
     permissionStatus: String(video.usage_permission_status ?? "not_provided"),
+    movementDirectionStatus: String(video.movement_direction_status ?? "not_provided"),
+    visibleLimbsStatus: String(video.visible_limbs_status ?? "not_provided"),
+    wholeDogVisibleStatus: String(video.whole_dog_visible_status ?? "not_provided"),
+    cameraPositionStatus: String(video.camera_position_status ?? "not_provided"),
+    videoQualityStatus: String(video.video_quality_status ?? "not_provided"),
+    lightingStatus: String(video.lighting_status ?? "not_provided"),
+    recordingDeviceStatus: String(video.recording_device_status ?? "not_provided"),
   });
 }
 
 async function FailedJobs({ csrf, submission }: { csrf: string; submission: string }) {
-  const jobs = await getPool().query<{ id: string; kind: string; last_error: string | null }>(
-    "SELECT id::text, kind, last_error FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 20",
+  const jobs = await getPool().query<{ id: string; kind: string; status: string; last_error: string | null; attempts: number; max_attempts: number; payload: Record<string, unknown> }>(
+    "SELECT id::text, kind, status, last_error, attempts, max_attempts, payload FROM jobs WHERE status IN ('failed', 'queued', 'running') ORDER BY id DESC",
   );
-  if (jobs.rows.length === 0) return null;
+  const { submissionPublicIdForJob } = await import("@/server/jobs/submission");
+  const visible = [];
+  for (const job of jobs.rows) {
+    const owner = await submissionPublicIdForJob(job.kind, job.payload ?? {});
+    if (owner === submission) visible.push(job);
+    if (visible.length >= 50) break;
+  }
+  if (visible.length === 0) return null;
   return (
     <div className="mt-4">
-      <h3 className="font-semibold text-navy">Failed jobs</h3>
+      <h3 className="font-semibold text-navy">Background jobs</h3>
       <ul>
-        {jobs.rows.map((job) => (
+        {visible.map((job) => (
           <li key={job.id} className="mt-2">
-            {job.kind} · {job.last_error ?? ""}
-            <form className="mt-1" method="post" action="/api/admin/jobs">
-              <input type="hidden" name="csrf" value={csrf} />
-              <input type="hidden" name="id" value={job.id} />
-              <input type="hidden" name="submission" value={submission} />
-              <button className="border border-line px-2 py-1" type="submit">
-                Retry job
-              </button>
-            </form>
+            {submission} · {job.kind} · {job.status} · attempt {job.attempts}/{job.max_attempts} · {job.last_error ?? ""}
+            {job.status === "failed" ? (
+              <form className="mt-1" method="post" action="/api/admin/jobs">
+                <input type="hidden" name="csrf" value={csrf} />
+                <input type="hidden" name="id" value={job.id} />
+                <input type="hidden" name="submission" value={submission} />
+                <button className="border border-line px-2 py-1" type="submit">
+                  Retry job
+                </button>
+              </form>
+            ) : null}
           </li>
         ))}
       </ul>
@@ -241,6 +301,47 @@ async function FailedJobs({ csrf, submission }: { csrf: string; submission: stri
   );
 }
 
+async function SyncAttempts({ submissionPublicId }: { submissionPublicId: string }) {
+  const attempts = await getPool().query<{ status: string; detail: string | null; created_at: Date }>(
+    `SELECT a.status, a.detail, a.created_at
+     FROM sheet_sync_attempts a
+     JOIN submissions s ON s.id = a.submission_id
+     WHERE s.public_id = $1
+     ORDER BY a.id DESC
+     LIMIT 10`,
+    [submissionPublicId],
+  );
+  const state = await getPool().query<{ tab: string; status: string; last_error: string | null }>(
+    `SELECT tab, status, last_error FROM sheet_sync_state
+     WHERE entity_type = 'submission' AND entity_id = (SELECT id FROM submissions WHERE public_id = $1)`,
+    [submissionPublicId],
+  );
+  return (
+    <div className="mt-4">
+      <h3 className="font-semibold text-navy">Sheet sync</h3>
+      <ul>
+        {state.rows.map((row) => (
+          <li key={row.tab}>{row.tab} · {row.status} · {row.last_error ?? ""}</li>
+        ))}
+      </ul>
+      {attempts.rows.length > 0 ? (
+        <ul className="mt-2">
+          {attempts.rows.map((row, index) => (
+            <li key={`${row.created_at.toISOString()}-${index}`}>{row.status} · {row.detail ?? ""}</li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function one(value: string | string[] | undefined) {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function fieldText(status: unknown, value: unknown) {
+  const state = String(status ?? "not_provided");
+  if (state !== "provided") return state.replaceAll("_", " ");
+  if (value == null || value === "") return "provided";
+  return String(value);
 }

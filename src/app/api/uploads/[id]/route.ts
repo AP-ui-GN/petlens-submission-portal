@@ -7,7 +7,8 @@ import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
 import { configuredLimit, enforceRateLimit } from "@/server/rate-limit";
 import { getPool } from "@/server/db/pool";
-import { authorizeSubmission } from "@/server/services/submissions";
+import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
+import { SubmissionNotSaved } from "@/server/google/errors";
 import { getUpload, markUploadFailed, publicUpload, recordChunk } from "@/server/uploads/sessions";
 import { acceptDurableChunk, hashStaged, pushStagedBytes } from "@/server/uploads/staging";
 
@@ -31,6 +32,12 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   }
   if (session.storageStatus === "uploaded" && session.driveFileId) {
     return NextResponse.json({ ok: true, ...publicUpload(session) });
+  }
+  try {
+    await authorizeMutableSubmission(session.submissionId, uploadToken);
+  } catch (error) {
+    const message = error instanceof SubmissionNotSaved ? error.message : FINALIZED_MUTATION_MESSAGE;
+    return NextResponse.json({ ok: false, message }, { status: 409 });
   }
   const range = parseContentRange(request.headers.get("content-range"), session.size);
   if (!range) return NextResponse.json({ ok: false, message: "The upload chunk was not readable.", uploadedBytes: session.uploadedBytes }, { status: 400 });

@@ -103,9 +103,9 @@ describe("worker recovery", () => {
     });
     await recordChunk(session.id, 4, "local-clip");
     const video = await getPool().query<{ id: string }>("SELECT id::text FROM videos WHERE client_file_key = $1", [key]);
-    await assert.rejects(() => probeVideo(Number(video.rows[0]?.id)), /unavailable/);
+    await probeVideo(Number(video.rows[0]?.id));
     const metadata = await getPool().query<{ status: string }>("SELECT status FROM video_technical_metadata WHERE video_id = $1", [video.rows[0]?.id]);
-    assert.equal(metadata.rows[0]?.status, "failed");
+    assert.equal(metadata.rows[0]?.status, "unsupported");
     const queued = await getPool().query<{ count: string }>("SELECT COUNT(*)::text AS count FROM jobs WHERE kind = 'video.probe'");
     assert.equal(queued.rows[0]?.count, "1");
   });
@@ -122,7 +122,16 @@ describe("worker recovery", () => {
       "INSERT INTO jobs (kind, payload) VALUES ('archive.extract', $1::jsonb) RETURNING id::text",
       [JSON.stringify({ archiveId: Number(archive.rows[0]?.id) })],
     );
-    await runClaimedJob({ id: Number(job.rows[0]?.id), kind: "archive.extract", payload: { archiveId: Number(archive.rows[0]?.id) } });
+    await getPool().query(
+      "UPDATE jobs SET status = 'running', lease_owner = 'test-owner', lease_expires_at = now() + interval '2 minutes', attempts = 1 WHERE id = $1",
+      [job.rows[0]?.id],
+    );
+    await runClaimedJob({
+      id: Number(job.rows[0]?.id),
+      kind: "archive.extract",
+      payload: { archiveId: Number(archive.rows[0]?.id) },
+      leaseOwner: "test-owner",
+    });
     const status = await getPool().query<{ status: string }>("SELECT status FROM archives WHERE id = $1", [archive.rows[0]?.id]);
     assert.equal(status.rows[0]?.status, "failed");
     const jobStatus = await getPool().query<{ status: string }>("SELECT status FROM jobs WHERE id = $1", [job.rows[0]?.id]);

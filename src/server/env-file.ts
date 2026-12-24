@@ -13,7 +13,7 @@ export function loadLocalEnv(file = path.join(process.cwd(), ".env.local")) {
     if (eq <= 0) continue;
     const key = stripped.slice(0, eq).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
-    if (process.env[key]?.trim()) continue;
+    if (process.env[key] !== undefined) continue;
     let value = stripped.slice(eq + 1).trim();
     if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       value = value.slice(1, -1);

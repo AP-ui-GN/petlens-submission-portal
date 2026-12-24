@@ -188,7 +188,7 @@ describe("spreadsheet isolation", () => {
       const url = String(input);
       urls.push(url);
       if (url.includes("RESPONSES") || url.includes("sheet-production")) throw new Error(`unexpected ${url}`);
-      if (url.includes("fields=sheets.properties.title")) {
+      if (url.includes("fields=sheets.properties")) {
         return Response.json({ sheets: [{ properties: { title: "RESPONSES" } }, { properties: { title: "OWNER DATA" } }] });
       }
       if (url.includes("OWNER%20DATA") && init?.method !== "PUT") return Response.json({ values: [["Wrong header"]] });
@@ -209,7 +209,7 @@ describe("spreadsheet isolation", () => {
       const url = String(input);
       urls.push(url);
       if (url.includes("RESPONSES") || url.includes("sheet-production")) throw new Error(`unexpected ${url}`);
-      if (url.includes("fields=sheets.properties.title")) return Response.json({ sheets: [{ properties: { title: "RESPONSES" } }] });
+      if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "RESPONSES" } }] });
       if (url.includes(":batchUpdate")) return Response.json({});
       if (url.includes("BATCH%20SUBMISSIONS") && init?.method !== "PUT") return Response.json({ values: [] });
       if (init?.method === "PUT") return Response.json({});
@@ -270,7 +270,7 @@ function sheetFetch(urls: string[]): typeof fetch {
     const url = String(input);
     urls.push(url);
     if (url.includes("sheet-production") || url.includes("RESPONSES")) throw new Error(`unexpected ${url}`);
-    if (url.includes("fields=sheets.properties.title")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
+    if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
     if (url.includes("!A1") && init?.method !== "PUT") return Response.json({ values: [["ID"]] });
     if (url.includes("!A:A") || url.includes("!A%3AA")) return Response.json({ values: [["ID"]] });
     if (url.includes(":append")) return Response.json({ updates: { updatedRows: 1 } });

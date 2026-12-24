@@ -57,10 +57,10 @@ export async function principalFromAuthorization(header: string | null) {
 export function scopeAllows(role: AdminRole, scopes: string[], scope: string) {
   if (!scopes.includes(scope)) return false;
   if (scope === "pii:read") return roleAllows(role, "pii");
-  if (scope === "videos:download") return roleAllows(role, "download");
+  if (scope === "videos:read" || scope === "videos:download") return roleAllows(role, "download");
   if (scope === "exports:create") return roleAllows(role, "export");
   if (scope === "tokens:manage") return role === "owner";
-  return true;
+  return false;
 }
 
 export async function revokeApiToken(id: number) {

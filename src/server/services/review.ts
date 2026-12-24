@@ -1,4 +1,5 @@
 import { withTransaction } from "@/server/db/tx";
+import { enqueueSheetSync } from "@/server/google/sync-queue";
 
 export async function reviewVideo(input: { videoPublicId: string; decision: "approved" | "rejected" | "testing" | "on_hold"; reason?: string; adminId: number }) {
   return withTransaction(async (client) => {
@@ -32,6 +33,8 @@ export async function reviewVideo(input: { videoPublicId: string; decision: "app
        DO UPDATE SET desired_version = sheet_sync_state.desired_version + 1, status = 'pending'`,
       [row.id],
     );
+    const submission = await client.query<{ public_id: string }>("SELECT public_id FROM submissions WHERE id = $1", [row.submission_id]);
+    if (submission.rows[0]?.public_id) await enqueueSheetSync(submission.rows[0].public_id, client);
     return { videoId: input.videoPublicId, reviewStatus: input.decision };
   });
 }

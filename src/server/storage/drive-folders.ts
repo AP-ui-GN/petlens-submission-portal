@@ -29,6 +29,10 @@ export function readDriveFolderConfig(env: NodeJS.ProcessEnv = process.env): Dri
 
 export async function findIncomingVideosFolder(token: string, fetchImpl: typeof fetch, env: NodeJS.ProcessEnv = process.env) {
   const config = configured(env, "saved");
+  if (env.PETLENS_DISPOSABLE_GOOGLE === "1") {
+    const { assertDisposableGoogleReady } = await import("@/server/google/disposable-preflight");
+    await assertDisposableGoogleReady(fetchImpl, env);
+  }
   await assertFolderInsideRoot(token, config.incomingId, config.rootId, fetchImpl, "saved");
   return config.incomingId;
 }

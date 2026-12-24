@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlertCircle, FileText, FileVideo, Upload } from "lucide-react";
 import { ConsentStep } from "@/components/consent-step";
 import { DogPanel, type DogDraft } from "@/components/dog-panel";
@@ -19,6 +19,7 @@ import { DRIVE_CHUNK_MULTIPLE, nextChunkRange, uploadPercent } from "@/lib/uploa
 import { applyUploadResult, markForRetry, runUploadQueue, type QueueItem } from "@/lib/upload-session";
 import { listZipEntries } from "@/lib/zip-directory";
 import { isSavedSubmission, type SubmitResponse } from "@/server/google/config";
+import { clearSubmissionDraft, readSubmissionDraft, saveSubmissionDraft, submissionDraftKey } from "@/lib/submission-draft";
 import { cn } from "@/lib/utils";
 
 type LocalFile = QueueItem & {
@@ -28,6 +29,7 @@ type LocalFile = QueueItem & {
   uploadedBytes: number;
   kind: "video" | "document";
   clientFileKey: string;
+  archiveKey?: string;
 };
 
 type RejectedFile = {
@@ -57,8 +59,11 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [notes, setNotes] = useState("");
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const storedReceipt = useSyncExternalStore(subscribeReceipt, readReceiptSnapshot, () => null);
   const [confirmedId, setConfirmedId] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Extract<SubmitResponse, { saved: true }> | null>(null);
+  const shownReceipt = receipt ?? storedReceipt;
+  const shownId = confirmedId ?? shownReceipt?.submissionId ?? null;
   const [consent, setConsent] = useState(false);
   const [consentBody, setConsentBody] = useState<string | null>(null);
   const [consentVersionId, setConsentVersionId] = useState<number | null>(null);
@@ -67,18 +72,98 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
   const [permissionsConfigured, setPermissionsConfigured] = useState(false);
   const [dogs, setDogs] = useState<DogDraft[]>([]);
   const [fileDogs, setFileDogs] = useState<Record<string, string>>({});
+  const [videoMeta, setVideoMeta] = useState<Record<string, VideoMeta>>({});
+  const [documentMeta, setDocumentMeta] = useState<Record<string, DocumentMeta>>({});
+  const [catalog, setCatalog] = useState<Catalog>({ surfaces: [], cameraAngles: [], gaitTypes: [], documentCategories: [], movementDirections: [], cameraPositions: [], videoQualities: [], lightingConditions: [] });
+  const [contributors, setContributors] = useState<Array<{ fullName: string; email: string; role: string }>>([]);
   const [pending, setPending] = useState(false);
+  const [awaitingPartial, setAwaitingPartial] = useState(false);
+  const draftRestored = useRef(false);
   const submissionRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
   const idempotencyRef = useRef<string | null>(null);
   const filesRef = useRef<LocalFile[]>([]);
 
   useEffect(() => {
+    queueMicrotask(() => {
+      const draft = readSubmissionDraft(sessionStorage.getItem(submissionDraftKey()));
+      if (draft && !sessionStorage.getItem("petlens-receipt")) {
+        setStep(draft.step);
+        setResearcher({
+          fullName: draft.researcher.fullName ?? "",
+          email: draft.researcher.email ?? "",
+          organizationName: draft.researcher.organizationName ?? "",
+          fieldOfResearch: draft.researcher.fieldOfResearch ?? "",
+          researchDetails: draft.researcher.researchDetails ?? "",
+        });
+        setNotes(draft.notes ?? "");
+        setDogs(Array.isArray(draft.dogs) ? draft.dogs as DogDraft[] : []);
+        setContributors(Array.isArray(draft.contributors) ? draft.contributors : []);
+        setFileDogs(draft.fileDogs ?? {});
+        setVideoMeta((draft.videoMeta ?? {}) as Record<string, VideoMeta>);
+        setDocumentMeta((draft.documentMeta ?? {}) as Record<string, DocumentMeta>);
+      }
+      draftRestored.current = true;
+    });
     const saved = sessionStorage.getItem("petlens-submission-id");
     if (saved && isSubmissionPublicId(saved)) submissionRef.current = saved;
     tokenRef.current = sessionStorage.getItem("petlens-upload-token");
     idempotencyRef.current = sessionStorage.getItem("petlens-idempotency-key");
+    if (submissionRef.current && tokenRef.current) {
+      void fetch(`/api/uploads?submissionId=${encodeURIComponent(submissionRef.current)}`, {
+        headers: { "x-petlens-upload-token": tokenRef.current },
+      })
+        .then((response) => response.json())
+        .then((body: { uploads?: Array<{ clientFileKey?: string; name?: string; size?: number; uploadedBytes?: number; category?: string; complete?: boolean; fileId?: string | null; status?: string; error?: string | null; sourceArchiveKey?: string | null }> }) => {
+          const restored = (body.uploads ?? []).flatMap((upload) => {
+            if (!upload.clientFileKey || !upload.name || upload.category === "archive") return [];
+            const kind: "video" | "document" = upload.category === "document" ? "document" : "video";
+            const file = new File([], upload.name);
+            const complete = Boolean(upload.complete && upload.fileId);
+            return [{
+              key: upload.clientFileKey,
+              name: upload.name,
+              sourceKey: upload.sourceArchiveKey ?? upload.clientFileKey,
+              sourceName: upload.name,
+              file,
+              size: upload.size ?? 0,
+              uploadedBytes: complete ? (upload.size ?? 0) : (upload.uploadedBytes ?? 0),
+              kind,
+              clientFileKey: upload.clientFileKey,
+              archiveKey: upload.sourceArchiveKey ?? undefined,
+              status: complete ? "uploaded" as const : "failed" as const,
+              error: complete ? null : (upload.error || "Select this file again to finish the upload."),
+              driveFileId: upload.fileId ?? undefined,
+            }];
+          });
+          if (restored.length > 0 && filesRef.current.length === 0) {
+            publish(restored);
+            if (restored.some((item) => item.status === "failed") && restored.some((item) => item.status === "uploaded")) {
+              setAwaitingPartial(true);
+            }
+          }
+        })
+        .catch(() => undefined);
+    }
+    void fetch("/api/research-catalog")
+      .then((response) => response.json())
+      .then((body: Catalog) => setCatalog(body))
+      .catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    if (!draftRestored.current || shownReceipt) return;
+    saveSubmissionDraft({
+      step,
+      researcher,
+      notes,
+      dogs,
+      contributors,
+      fileDogs,
+      videoMeta,
+      documentMeta,
+    });
+  }, [step, researcher, notes, dogs, contributors, fileDogs, videoMeta, documentMeta, shownReceipt]);
 
   function nextKey(name: string) {
     fileKey.current += 1;
@@ -168,6 +253,25 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     await sendPending(sourceKey, key);
   }
 
+  async function recordSavedFiles() {
+    setNotice(null);
+    setPending(true);
+    try {
+      const failed = filesRef.current.filter((item) => item.status === "failed").length;
+      const saved = await finalize(failed);
+      if (!saved) return;
+      setAwaitingPartial(false);
+      setReceipt(saved);
+      setConfirmedId(saved.submissionId);
+      sessionStorage.setItem("petlens-receipt", JSON.stringify(saved));
+      clearSubmissionDraft();
+    } catch (error) {
+      setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
+    } finally {
+      setPending(false);
+    }
+  }
+
   async function sendPending(onlySource?: string, retryKey?: string) {
     setNotice(null);
     const parsedNotes = notesSchema.safeParse(notes);
@@ -180,6 +284,11 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     }
     if (!filesRef.current.some((item) => item.kind === "video")) {
       setNotice("Add video files before submitting. Nothing was saved.");
+      return;
+    }
+    const dogProblem = dogs.find((dog) => dogNumberProblem(dog));
+    if (dogProblem) {
+      setNotice(dogNumberProblem(dogProblem));
       return;
     }
     setPending(true);
@@ -204,14 +313,18 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
         setNotice(failed[0]?.error ?? "Nothing was saved.");
         return;
       }
-      const saved = await finalize(failed.length);
-      if (!saved) return;
-      if (saved.partial || failed.length > 0) {
-        setNotice(`Submission ${saved.submissionId} is recorded and is awaiting review. Completed files were kept. Retry the files that failed.`);
+      if (failed.length > 0) {
+        setAwaitingPartial(stored.length > 0);
+        setNotice("Some files were not saved. Retry those files. The submission stays open until every selected file is saved, or until you record only the files that were saved.");
         return;
       }
+      const saved = await finalize(0);
+      if (!saved) return;
+      setAwaitingPartial(false);
       setReceipt(saved);
       setConfirmedId(saved.submissionId);
+      sessionStorage.setItem("petlens-receipt", JSON.stringify(saved));
+      clearSubmissionDraft();
     } catch (error) {
       setNotice(error instanceof Error && error.message ? error.message : "The submission was not saved.");
     } finally {
@@ -291,17 +404,37 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     const dogPlans = dogs.map((dog) => ({
       clientRef: dog.clientRef,
       label: dog.label,
-      breedReported: dog.breed || null,
-      breedReportedStatus: dog.breed ? "provided" : "not_provided",
+      breedReported: dog.breedStatus === "provided" ? dog.breed || null : null,
+      breedReportedStatus: dog.breedStatus,
+      ageMonths: providedNumber(dog.ageStatus, dog.ageMonths),
+      ageMonthsStatus: dog.ageStatus,
+      weightKg: providedNumber(dog.weightStatus, dog.weightKg),
+      weightKgStatus: dog.weightStatus,
       claimedDogPublicId: dog.claimedDogPublicId || null,
+      notes: dog.notes.trim() || null,
       files: Object.entries(fileDogs)
         .filter(([, dogRef]) => dogRef === dog.clientRef)
         .map(([clientFileKey]) => clientFileKey),
     }));
+    const videoPlans = videos.map((video) => ({ clientFileKey: video.clientFileKey, ...(videoMeta[video.clientFileKey] ?? emptyVideoMeta()) }));
+    const documentPlans = documents.map((document) => ({
+      clientFileKey: document.clientFileKey,
+      categoryCode: documentMeta[document.clientFileKey]?.categoryCode || null,
+      description: documentMeta[document.clientFileKey]?.description || null,
+    }));
     const response = await fetch("/api/submissions", {
       method: "POST",
       headers: { "content-type": "application/json", "x-petlens-upload-token": tokenRef.current ?? "" },
-      body: JSON.stringify({ intent: "finalize", submissionId, failedCount, record: { ...researcher, notes }, dogs: dogPlans }),
+      body: JSON.stringify({
+        intent: "finalize",
+        submissionId,
+        failedCount,
+        record: { ...researcher, notes },
+        dogs: dogPlans,
+        videos: videoPlans,
+        documents: documentPlans,
+        contributors: contributors.filter((contributor) => contributor.fullName.trim()),
+      }),
     });
     const result = (await response.json()) as SubmitResponse;
     if (!isSavedSubmission(result)) {
@@ -311,7 +444,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
     return result;
   }
 
-  if (confirmedId && receipt) {
+  if (shownId && shownReceipt) {
     return (
       <FormFrame step={2}>
         <h1 className="text-2xl font-semibold text-navy">Submission received</h1>
@@ -319,22 +452,39 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
           PetLens has received this submission. It has not been reviewed, approved, or added to the research dataset.
         </p>
         <dl className="mt-6 grid gap-4 text-sm sm:grid-cols-2">
-          <SummaryItem label="Submission ID" value={receipt.submissionId} />
-          <SummaryItem label="Organization" value={receipt.organizationName || "Not recorded"} />
-          <SummaryItem label="Videos received" value={String(receipt.videoCount)} />
-          <SummaryItem label="Documents received" value={String(receipt.documentCount)} />
-          <SummaryItem label="Archives received" value={String(receipt.archiveCount)} />
-          <SummaryItem label="Files still needing attention" value={String(receipt.failedCount)} />
-          <SummaryItem label="Storage" value={receipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
+          <SummaryItem label="Submission ID" value={shownReceipt.submissionId} />
+          <SummaryItem label="Organization" value={shownReceipt.organizationName || "Not recorded"} />
+          <SummaryItem label="Videos received" value={String(shownReceipt.videoCount)} />
+          <SummaryItem label="Documents received" value={String(shownReceipt.documentCount)} />
+          <SummaryItem label="Archives received" value={String(shownReceipt.archiveCount)} />
+          <SummaryItem label="Files still needing attention" value={String(shownReceipt.failedCount)} />
+          <SummaryItem label="Storage" value={shownReceipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
           <SummaryItem
             label="Spreadsheet"
-            value={receipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
+            value={shownReceipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
           />
           <SummaryItem label="Status" value="Received, awaiting review" />
         </dl>
         <p className="mt-6 text-sm leading-6 text-muted">
           An administrator reviews the files next. Receiving an upload does not approve it for research use.
         </p>
+        <div className="mt-6">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              sessionStorage.removeItem("petlens-receipt");
+              sessionStorage.removeItem("petlens-submission-id");
+              sessionStorage.removeItem("petlens-upload-token");
+              sessionStorage.removeItem("petlens-idempotency-key");
+              sessionStorage.removeItem("petlens-file-keys");
+              clearSubmissionDraft();
+              window.location.reload();
+            }}
+          >
+            Start another submission
+          </Button>
+        </div>
       </FormFrame>
     );
   }
@@ -396,6 +546,33 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
               />
               <p className="text-xs text-muted">Optional. Leave blank when the field of research already covers this.</p>
             </div>
+            <section className="border border-line" aria-label="Additional researchers">
+              <div className="border-b border-line px-4 py-4">
+                <h2 className="text-sm font-semibold text-navy">Additional researchers</h2>
+                <p className="mt-2 text-sm leading-6 text-muted">
+                  Optional. The contact above remains the person responsible for this submission. Add a principal investigator, contributor, or research assistant only when that person should be recorded.
+                </p>
+              </div>
+              <div className="space-y-3 p-4">
+                {contributors.map((contributor, index) => (
+                  <div key={`${contributor.role}-${index}`} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                    <input className="border border-line px-2 py-1" placeholder="Full name" value={contributor.fullName} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, fullName: event.target.value } : item))} />
+                    <input className="border border-line px-2 py-1" placeholder="Email, if known" value={contributor.email} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, email: event.target.value } : item))} />
+                    <select className="border border-line bg-white px-2 py-1" value={contributor.role} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))}>
+                      <option value="principal_investigator">Principal investigator</option>
+                      <option value="contributor">Contributor</option>
+                      <option value="research_assistant">Research assistant</option>
+                    </select>
+                    <button type="button" className="border border-line px-3 py-1 text-sm" onClick={() => setContributors((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                <button type="button" className="border border-line px-3 py-1 text-sm" onClick={() => setContributors((current) => [...current, { fullName: "", email: "", role: "contributor" }])}>
+                  Add researcher
+                </button>
+              </div>
+            </section>
             <Button type="button" onClick={continueToUpload}>
               Continue
             </Button>
@@ -428,8 +605,8 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                 </div>
                 <div className="max-h-80 space-y-2 overflow-y-auto border border-line bg-white p-3">
                   {videos.map((video) => (
-                    <label key={video.clientFileKey} className="grid grid-cols-[minmax(0,1fr)_12rem] items-center gap-3 text-sm">
-                      <span className="truncate" title={video.name}>
+                    <label key={video.clientFileKey} className="grid gap-2 text-sm sm:grid-cols-[minmax(0,1fr)_12rem] sm:items-center sm:gap-3">
+                      <span className="min-w-0 break-all sm:truncate" title={video.name}>
                         {video.name}
                       </span>
                       <select
@@ -480,6 +657,15 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                   Videos
                 </h3>
                 <FileQueue files={videos} empty="No videos selected." onRetry={(key) => void retryFile(key)} />
+                {videos.map((video) => (
+                  <VideoFields
+                    key={video.clientFileKey}
+                    name={video.name}
+                    value={videoMeta[video.clientFileKey] ?? emptyVideoMeta()}
+                    catalog={catalog}
+                    onChange={(next) => setVideoMeta((current) => ({ ...current, [video.clientFileKey]: next }))}
+                  />
+                ))}
               </div>
               <div className="space-y-3 border-t border-line px-4 py-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-navy">
@@ -487,6 +673,37 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                   Documents
                 </h3>
                 <FileQueue files={documents} empty="No documents selected." onRetry={(key) => void retryFile(key)} />
+                {documents.map((document) => (
+                  <div key={document.clientFileKey} className="grid gap-2 border border-line p-3 text-sm">
+                    <p className="truncate">{document.name}</p>
+                    <select
+                      className="border border-line bg-white px-2 py-1"
+                      value={documentMeta[document.clientFileKey]?.categoryCode ?? ""}
+                      onChange={(event) =>
+                        setDocumentMeta((current) => ({
+                          ...current,
+                          [document.clientFileKey]: { categoryCode: event.target.value, description: current[document.clientFileKey]?.description ?? "" },
+                        }))
+                      }
+                    >
+                      <option value="">Category not provided</option>
+                      {catalog.documentCategories.map((item) => (
+                        <option key={item.code} value={item.code}>{item.label}</option>
+                      ))}
+                    </select>
+                    <input
+                      className="border border-line px-2 py-1"
+                      placeholder="Description, if provided"
+                      value={documentMeta[document.clientFileKey]?.description ?? ""}
+                      onChange={(event) =>
+                        setDocumentMeta((current) => ({
+                          ...current,
+                          [document.clientFileKey]: { categoryCode: current[document.clientFileKey]?.categoryCode ?? "", description: event.target.value },
+                        }))
+                      }
+                    />
+                  </div>
+                ))}
               </div>
               {rejected.length > 0 ? (
                 <div className="border-t border-line px-4 py-4">
@@ -553,8 +770,12 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                 <SummaryItem label="Email" value={researcher.email} />
                 <SummaryItem label="Organization" value={researcher.organizationName} />
                 <SummaryItem label="Field" value={researcher.fieldOfResearch} />
+                <SummaryItem label="Research details" value={researcher.researchDetails.trim() || "Not entered"} />
                 <SummaryItem label="Video count" value={String(videos.length)} />
                 <SummaryItem label="Document count" value={String(documents.length)} />
+                <SummaryItem label="Dogs" value={dogs.length === 0 ? "None added" : dogs.map((dog, index) => dog.label.trim() || `Dog ${index + 1}`).join(", ")} />
+                <SummaryItem label="Additional researchers" value={contributors.length === 0 ? "None added" : contributors.map((person) => person.fullName.trim() || "Unnamed researcher").join(", ")} />
+                <SummaryItem label="Notes" value={notes.trim() || "Not entered"} />
               </dl>
             </div>
             <ConsentStep body={consentBody} checked={consent} blocked={consentBlocked} onChange={setConsent} />
@@ -571,6 +792,16 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
               <Button type="button" onClick={submit} disabled={pending || opening}>
                 {pending ? "Submitting" : "Submit Research Data"}
               </Button>
+              {awaitingPartial ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pending || opening}
+                  onClick={() => void recordSavedFiles()}
+                >
+                  Record the files that were saved
+                </Button>
+              ) : null}
             </div>
           </div>
         </section>
@@ -710,6 +941,22 @@ function DropZone({
   );
 }
 
+function providedNumber(status: DogDraft["ageStatus"], value: string) {
+  if (status !== "provided" || !value.trim()) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function dogNumberProblem(dog: DogDraft) {
+  if (dog.ageStatus === "provided" && (!dog.ageMonths.trim() || !Number.isFinite(Number(dog.ageMonths)))) {
+    return "Enter the dog age in months, or mark age as unknown or not provided.";
+  }
+  if (dog.weightStatus === "provided" && (!dog.weightKg.trim() || !Number.isFinite(Number(dog.weightKg)))) {
+    return "Enter the dog weight in kilograms, or mark weight as unknown or not provided.";
+  }
+  return null;
+}
+
 function describeIncomingFile(file: File, nextKey: (name: string) => string, clientKey: (entryName: string) => string): Promise<{
   videos: LocalFile[];
   documents: LocalFile[];
@@ -727,9 +974,10 @@ async function classifyBrowserFile(file: File, nextKey: (name: string) => string
     }
     try {
       const entries = await listZipEntries(file);
-      return entriesToQueue(file, sourceKey, entries, nextKey, clientKey);
+      return entriesToQueue(file, sourceKey, entries, nextKey, clientKey, clientKey(file.name));
     } catch {
-      return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey, clientKey(file.name))], documents: [], rejected: [] };
+      const archiveKey = clientKey(file.name);
+      return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey, archiveKey, archiveKey)], documents: [], rejected: [] };
     }
   }
   const classified = classifyDatasetFile(file.name, file.size);
@@ -748,6 +996,7 @@ function entriesToQueue(
   entries: { name: string; uncompressedSize: number }[],
   nextKey: (name: string) => string,
   clientKey: (entryName: string) => string,
+  archiveKey: string,
 ) {
   const videos: LocalFile[] = [];
   const documents: LocalFile[] = [];
@@ -764,7 +1013,7 @@ function entriesToQueue(
       rejected.push({ key: nextKey(name), name, reason: classified.reason });
       continue;
     }
-    const item = queuedFile(file, sourceKey, name, entry.uncompressedSize, classified.kind, nextKey, clientKey(name));
+    const item = queuedFile(file, sourceKey, name, entry.uncompressedSize, classified.kind, nextKey, clientKey(name), archiveKey);
     if (classified.kind === "video") videos.push(item);
     else documents.push(item);
   }
@@ -782,6 +1031,7 @@ function queuedFile(
   kind: "video" | "document",
   nextKey: (name: string) => string,
   clientFileKey: string,
+  archiveKey?: string,
 ): LocalFile {
   return {
     key: nextKey(name),
@@ -795,6 +1045,7 @@ function queuedFile(
     uploadedBytes: 0,
     kind,
     clientFileKey,
+    archiveKey,
   };
 }
 
@@ -852,7 +1103,7 @@ function uploadZip(submissionId: string, token: string, source: LocalFile, group
     const form = new FormData();
     form.set("submissionId", submissionId);
     form.set("uploadToken", token);
-    form.set("clientFileKey", source.clientFileKey);
+    form.set("clientFileKey", source.archiveKey ?? source.clientFileKey);
     form.set("entries", JSON.stringify(grouped.map((item) => ({ name: item.name, clientFileKey: item.clientFileKey }))));
     form.set("size", String(source.file.size));
     form.append("file", source.file, source.sourceName);
@@ -865,24 +1116,60 @@ function uploadZip(submissionId: string, token: string, source: LocalFile, group
     };
     xhr.onload = () => {
       const result = JSON.parse(xhr.responseText) as { ok?: boolean; files?: { name: string; ok: boolean; fileId?: string; message?: string; kind?: LocalFile["kind"]; size?: number }[]; message?: string };
-      if (xhr.status >= 200 && xhr.status < 300 && result.files) {
-        resolve(
-          result.files.map((file) => ({
-            name: file.name,
-            ok: Boolean(file.ok && file.fileId),
-            fileId: file.fileId,
-            message: file.message,
-            kind: file.kind ?? source.kind,
-            size: file.size ?? source.size,
-          })),
-        );
+      if (!(xhr.status >= 200 && xhr.status < 300 && result.files?.some((file) => file.ok && file.fileId))) {
+        reject(new Error(result.message || "The file was not uploaded."));
         return;
       }
-      reject(new Error(result.message || "The file was not uploaded."));
+      void waitForArchiveEntries(submissionId, token, grouped).then(resolve, reject);
     };
     xhr.onerror = () => reject(new Error("The file was not uploaded."));
     xhr.send(form);
   });
+}
+
+async function waitForArchiveEntries(submissionId: string, token: string, grouped: LocalFile[]) {
+  for (let attempt = 0; attempt < 450; attempt += 1) {
+    const response = await fetch(`/api/uploads?submissionId=${encodeURIComponent(submissionId)}`, {
+      headers: { "x-petlens-upload-token": token },
+    });
+    const body = (await response.json()) as {
+      uploads?: { clientFileKey?: string; complete?: boolean; fileId?: string | null; name?: string; size?: number; category?: string; sourceArchiveKey?: string | null }[];
+      archives?: { clientFileKey?: string; status?: string; message?: string | null }[];
+    };
+    const archiveKey = grouped[0]?.archiveKey ?? grouped[0]?.clientFileKey;
+    const archives = body.archives ?? [];
+    const failed = archives.find((archive) => (archive.clientFileKey === archiveKey || !archive.clientFileKey) && (archive.status === "failed" || archive.status === "rejected"));
+    if (failed) throw new Error(failed.message || "Archive extraction failed.");
+    const pending = archives.some((archive) => archive.status !== "extracted" && archive.status !== "rejected");
+    const uploads = body.uploads ?? [];
+    const previewed = grouped.some((item) => item.archiveKey && item.name !== item.sourceName);
+    const outcomes = previewed
+      ? grouped.map((item) => {
+          const stored = uploads.find((upload) => upload.clientFileKey === item.clientFileKey && upload.complete && upload.fileId);
+          return {
+            name: item.name,
+            ok: Boolean(stored),
+            fileId: stored?.fileId ?? undefined,
+            kind: item.kind,
+            size: item.size,
+            clientFileKey: item.clientFileKey,
+            message: stored ? undefined : "Archive extraction is not finished.",
+          };
+        })
+      : uploads
+          .filter((upload) => upload.sourceArchiveKey === archiveKey && upload.complete && upload.fileId && upload.category !== "archive")
+          .map((upload) => ({
+            name: upload.name ?? "extracted file",
+            ok: true as const,
+            fileId: upload.fileId ?? undefined,
+            kind: upload.category === "document" ? "document" as const : "video" as const,
+            size: upload.size,
+            clientFileKey: upload.clientFileKey,
+          }));
+    if (!pending && outcomes.length > 0 && outcomes.every((item) => item.ok)) return outcomes;
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error("Archive extraction is not finished.");
 }
 
 function FileQueue({
@@ -901,7 +1188,7 @@ function FileQueue({
   const transferred = files.reduce((sum, item) => sum + (item.status === "uploaded" ? item.size : item.uploadedBytes), 0);
   const percent = uploadPercent(transferred, totalBytes);
   const [scrollTop, setScrollTop] = useState(0);
-  const rowHeight = 56;
+  const rowHeight = 64;
   const viewport = 320;
   const start = Math.max(0, Math.floor(scrollTop / rowHeight) - 2);
   const windowSize = Math.ceil(viewport / rowHeight) + 6;
@@ -930,15 +1217,16 @@ function FileQueue({
             {visible.map((item, index) => (
               <div
                 key={item.key}
-                className="absolute inset-x-0 grid grid-cols-[minmax(0,1fr)_5.5rem_6.5rem_auto] items-center gap-3 border-b border-line px-4 text-sm"
+                className="absolute inset-x-0 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-b border-line px-4 text-sm sm:grid-cols-[minmax(0,1fr)_5.5rem_6.5rem_auto]"
                 style={{ top: (start + index) * rowHeight, height: rowHeight }}
               >
-                <span className="truncate text-navy" title={item.name}>
+                <span className="min-w-0 truncate text-navy" title={item.name}>
                   {item.name}
                   {item.error ? <span className="mt-0.5 block truncate text-xs text-danger">{item.error}</span> : null}
                 </span>
-                <span className="text-muted">{formatFileSize(item.size)}</span>
-                <span className="text-muted">{statusLabel(item)}</span>
+                <span className="text-muted sm:hidden">{formatFileSize(item.size)} · {statusLabel(item)}</span>
+                <span className="hidden text-muted sm:inline">{formatFileSize(item.size)}</span>
+                <span className="hidden text-muted sm:inline">{statusLabel(item)}</span>
                 {item.status === "failed" ? (
                   <Button type="button" variant="outline" size="sm" onClick={() => onRetry(item.key)}>
                     Retry
@@ -971,11 +1259,270 @@ function Count({ label, value }: { label: string; value: string }) {
   );
 }
 
+let receiptCache: { raw: string | null; value: Extract<SubmitResponse, { saved: true }> | null } = { raw: null, value: null };
+
+function subscribeReceipt() {
+  return () => undefined;
+}
+
+function readReceiptSnapshot() {
+  const raw = sessionStorage.getItem("petlens-receipt");
+  if (raw === receiptCache.raw) return receiptCache.value;
+  let value: Extract<SubmitResponse, { saved: true }> | null = null;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as Extract<SubmitResponse, { saved: true }>;
+      if (parsed.saved && parsed.submissionId) value = parsed;
+    } catch {
+      sessionStorage.removeItem("petlens-receipt");
+    }
+  }
+  receiptCache = { raw, value };
+  return value;
+}
+
 function SummaryItem({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <dt className="text-muted">{label}</dt>
       <dd className="mt-1 break-all text-navy">{value}</dd>
     </div>
+  );
+}
+
+type FieldStatus = "provided" | "unknown" | "not_provided" | "not_applicable";
+type Catalog = {
+  surfaces: Array<{ code: string; label: string }>;
+  cameraAngles: Array<{ code: string; label: string }>;
+  gaitTypes: Array<{ code: string; label: string }>;
+  documentCategories: Array<{ code: string; label: string }>;
+  movementDirections: Array<{ code: string; label: string }>;
+  cameraPositions: Array<{ code: string; label: string }>;
+  videoQualities: Array<{ code: string; label: string }>;
+  lightingConditions: Array<{ code: string; label: string }>;
+};
+type VideoMeta = {
+  recordedOn: string | null;
+  recordedOnStatus: FieldStatus;
+  surfaceCode: string | null;
+  surfaceStatus: FieldStatus;
+  cameraAngleCode: string | null;
+  cameraAngleStatus: FieldStatus;
+  gaitTypeCode: string | null;
+  gaitTypeStatus: FieldStatus;
+  isSlowMotion: boolean | null;
+  isSlowMotionStatus: FieldStatus;
+  movementDirectionCode: string | null;
+  movementDirectionStatus: FieldStatus;
+  visibleLimbs: string | null;
+  visibleLimbsStatus: FieldStatus;
+  wholeDogVisible: boolean | null;
+  wholeDogVisibleStatus: FieldStatus;
+  cameraPositionCode: string | null;
+  cameraPositionStatus: FieldStatus;
+  videoQualityCode: string | null;
+  videoQualityStatus: FieldStatus;
+  lightingCode: string | null;
+  lightingStatus: FieldStatus;
+  recordingDevice: string | null;
+  recordingDeviceStatus: FieldStatus;
+};
+type DocumentMeta = { categoryCode: string; description: string };
+
+function emptyVideoMeta(): VideoMeta {
+  return {
+    recordedOn: null,
+    recordedOnStatus: "not_provided",
+    surfaceCode: null,
+    surfaceStatus: "not_provided",
+    cameraAngleCode: null,
+    cameraAngleStatus: "not_provided",
+    gaitTypeCode: null,
+    gaitTypeStatus: "not_provided",
+    isSlowMotion: null,
+    isSlowMotionStatus: "not_provided",
+    movementDirectionCode: null,
+    movementDirectionStatus: "not_provided",
+    visibleLimbs: null,
+    visibleLimbsStatus: "not_provided",
+    wholeDogVisible: null,
+    wholeDogVisibleStatus: "not_provided",
+    cameraPositionCode: null,
+    cameraPositionStatus: "not_provided",
+    videoQualityCode: null,
+    videoQualityStatus: "not_provided",
+    lightingCode: null,
+    lightingStatus: "not_provided",
+    recordingDevice: null,
+    recordingDeviceStatus: "not_provided",
+  };
+}
+
+function VideoFields({
+  name,
+  value,
+  catalog,
+  onChange,
+}: {
+  name: string;
+  value: VideoMeta;
+  catalog: Catalog;
+  onChange: (value: VideoMeta) => void;
+}) {
+  return (
+    <div className="grid gap-2 border border-line p-3 text-sm">
+      <p className="truncate font-medium text-navy">{name}</p>
+      <label className="grid gap-1">
+        Recording date
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.recordedOnStatus}
+          onChange={(event) => onChange({ ...value, recordedOnStatus: event.target.value as FieldStatus, recordedOn: event.target.value === "provided" ? value.recordedOn : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.recordedOnStatus === "provided" ? (
+          <input className="border border-line px-2 py-1" type="date" value={value.recordedOn ?? ""} onChange={(event) => onChange({ ...value, recordedOn: event.target.value || null })} />
+        ) : null}
+      </label>
+      <CodeField label="Surface" status={value.surfaceStatus} code={value.surfaceCode} options={catalog.surfaces} onChange={(surfaceStatus, surfaceCode) => onChange({ ...value, surfaceStatus, surfaceCode })} />
+      <CodeField label="Camera angle" status={value.cameraAngleStatus} code={value.cameraAngleCode} options={catalog.cameraAngles} onChange={(cameraAngleStatus, cameraAngleCode) => onChange({ ...value, cameraAngleStatus, cameraAngleCode })} />
+      <CodeField label="Gait type" status={value.gaitTypeStatus} code={value.gaitTypeCode} options={catalog.gaitTypes} onChange={(gaitTypeStatus, gaitTypeCode) => onChange({ ...value, gaitTypeStatus, gaitTypeCode })} />
+      <label className="grid gap-1">
+        Slow motion
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.isSlowMotionStatus}
+          onChange={(event) => onChange({ ...value, isSlowMotionStatus: event.target.value as FieldStatus, isSlowMotion: event.target.value === "provided" ? value.isSlowMotion : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.isSlowMotionStatus === "provided" ? (
+          <select className="border border-line bg-white px-2 py-1" value={value.isSlowMotion == null ? "" : value.isSlowMotion ? "yes" : "no"} onChange={(event) => onChange({ ...value, isSlowMotion: event.target.value === "" ? null : event.target.value === "yes" })}>
+            <option value="">Choose</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        ) : null}
+      </label>
+      <CodeField label="Movement direction" status={value.movementDirectionStatus} code={value.movementDirectionCode} options={catalog.movementDirections ?? []} onChange={(movementDirectionStatus, movementDirectionCode) => onChange({ ...value, movementDirectionStatus, movementDirectionCode })} />
+      <CodeField label="Camera position" status={value.cameraPositionStatus} code={value.cameraPositionCode} options={catalog.cameraPositions ?? []} onChange={(cameraPositionStatus, cameraPositionCode) => onChange({ ...value, cameraPositionStatus, cameraPositionCode })} />
+      <CodeField label="Video quality" status={value.videoQualityStatus} code={value.videoQualityCode} options={catalog.videoQualities ?? []} onChange={(videoQualityStatus, videoQualityCode) => onChange({ ...value, videoQualityStatus, videoQualityCode })} />
+      <CodeField label="Lighting" status={value.lightingStatus} code={value.lightingCode} options={catalog.lightingConditions ?? []} onChange={(lightingStatus, lightingCode) => onChange({ ...value, lightingStatus, lightingCode })} />
+      <label className="grid gap-1">
+        Visible limbs
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.visibleLimbsStatus}
+          onChange={(event) => onChange({ ...value, visibleLimbsStatus: event.target.value as FieldStatus, visibleLimbs: event.target.value === "provided" ? value.visibleLimbs : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.visibleLimbsStatus === "provided" ? (
+          <span className="flex flex-wrap gap-3">
+            {[
+              ["front_left", "Front left"],
+              ["front_right", "Front right"],
+              ["hind_left", "Hind left"],
+              ["hind_right", "Hind right"],
+            ].map(([code, label]) => {
+              const selected = (value.visibleLimbs ?? "").split(",").filter(Boolean);
+              return (
+                <label key={code} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(code)}
+                    onChange={(event) => {
+                      const next = event.target.checked ? [...selected, code] : selected.filter((item) => item !== code);
+                      onChange({ ...value, visibleLimbs: next.sort().join(",") || null });
+                    }}
+                  />
+                  {label}
+                </label>
+              );
+            })}
+          </span>
+        ) : null}
+      </label>
+      <label className="grid gap-1">
+        Whole dog visible
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.wholeDogVisibleStatus}
+          onChange={(event) => onChange({ ...value, wholeDogVisibleStatus: event.target.value as FieldStatus, wholeDogVisible: event.target.value === "provided" ? value.wholeDogVisible : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.wholeDogVisibleStatus === "provided" ? (
+          <select className="border border-line bg-white px-2 py-1" value={value.wholeDogVisible == null ? "" : value.wholeDogVisible ? "yes" : "no"} onChange={(event) => onChange({ ...value, wholeDogVisible: event.target.value === "" ? null : event.target.value === "yes" })}>
+            <option value="">Choose</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        ) : null}
+      </label>
+      <label className="grid gap-1">
+        Recording device
+        <select
+          className="border border-line bg-white px-2 py-1"
+          value={value.recordingDeviceStatus}
+          onChange={(event) => onChange({ ...value, recordingDeviceStatus: event.target.value as FieldStatus, recordingDevice: event.target.value === "provided" ? value.recordingDevice : null })}
+        >
+          <option value="not_provided">not provided</option>
+          <option value="unknown">unknown</option>
+          <option value="provided">provided</option>
+          <option value="not_applicable">not applicable</option>
+        </select>
+        {value.recordingDeviceStatus === "provided" ? (
+          <input className="border border-line px-2 py-1" value={value.recordingDevice ?? ""} onChange={(event) => onChange({ ...value, recordingDevice: event.target.value || null })} />
+        ) : null}
+      </label>
+    </div>
+  );
+}
+
+function CodeField({
+  label,
+  status,
+  code,
+  options,
+  onChange,
+}: {
+  label: string;
+  status: FieldStatus;
+  code: string | null;
+  options: Array<{ code: string; label: string }>;
+  onChange: (status: FieldStatus, code: string | null) => void;
+}) {
+  return (
+    <label className="grid gap-1">
+      {label}
+      <select className="border border-line bg-white px-2 py-1" value={status} onChange={(event) => onChange(event.target.value as FieldStatus, event.target.value === "provided" ? code : null)}>
+        <option value="not_provided">not provided</option>
+        <option value="unknown">unknown</option>
+        <option value="provided">provided</option>
+        <option value="not_applicable">not applicable</option>
+      </select>
+      {status === "provided" ? (
+        <select className="border border-line bg-white px-2 py-1" value={code ?? ""} onChange={(event) => onChange("provided", event.target.value || null)}>
+          <option value="">Choose</option>
+          {options.map((item) => (
+            <option key={item.code} value={item.code}>{item.label}</option>
+          ))}
+        </select>
+      ) : null}
+    </label>
   );
 }

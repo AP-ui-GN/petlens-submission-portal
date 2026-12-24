@@ -49,6 +49,8 @@ describe("metadata helpers", () => {
     assert.equal(csvCell("=cmd()"), "'=cmd()");
     assert.equal(magicByteProblem("notes.pdf", Buffer.from("%PDF-1.7")), null);
     assert.match(magicByteProblem("notes.pdf", Buffer.from("not a pdf")) ?? "", /PDF/);
+    assert.equal(magicByteProblem("clip.avi", Buffer.from("RIFF....AVI ")), null);
+    assert.match(magicByteProblem("clip.avi", Buffer.from("not an avi file")) ?? "", /AVI/);
     const rows = parseMetadataCsv("file,dog,gait_type\nwalk.mp4,Ada,trot\n");
     assert.equal(rows[0]?.fileName, "walk.mp4");
     assert.equal(rows[0]?.gaitType, "trot");

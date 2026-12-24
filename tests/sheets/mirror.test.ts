@@ -13,6 +13,7 @@ describe("sheets mirror", () => {
   it("writes inventory tabs by replacement and does not append a second submission row", async () => {
     await resetDatabase();
     const created = await sampleSubmission("sheet");
+    await getPool().query("UPDATE submissions SET intake_status = 'finalized' WHERE public_id = $1", [created.submissionId]);
     const calls: string[] = [];
     let headerPresent = false;
     const ids: string[] = [];
@@ -46,12 +47,12 @@ describe("sheets mirror", () => {
       throw new Error(`unexpected ${url}`);
     };
     await syncInventoryTabs(config, fetchImpl);
-    const afterFirst = calls.filter((call) => call.includes(":append")).length;
+    const afterFirst = calls.filter((call) => call.includes("PUT") && call.includes(created.submissionId)).length;
     await syncInventoryTabs(config, fetchImpl);
-    const afterSecond = calls.filter((call) => call.includes(":append")).length;
-    assert.equal(afterFirst, afterSecond);
+    const afterSecond = calls.filter((call) => call.includes("PUT") && call.includes(created.submissionId)).length;
     assert.ok(afterFirst >= 1);
-    assert.equal(calls.some((call) => call.includes(":clear")), false);
+    assert.equal(afterSecond, afterFirst * 2);
+    assert.equal(calls.some((call) => call.includes(":append")), false);
     assert.equal(calls.some((call) => call.includes(":batchUpdate") && call.includes("DOG INVENTORY")), true);
     assert.equal(calls.some((call) => call.includes(":batchUpdate") && call.includes('"title":"OWNER DATA"')), false);
   });

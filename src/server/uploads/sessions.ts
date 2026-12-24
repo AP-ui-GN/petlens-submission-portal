@@ -6,6 +6,7 @@ import { withTransaction } from "@/server/db/tx";
 import { decryptJson, encryptJson } from "@/server/security/secret";
 import { storedObjectName } from "@/server/storage/naming";
 import { dailyByteLimit } from "@/server/services/submissions";
+import { enqueueSheetSyncIfFinalized } from "@/server/google/sync-queue";
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
 
@@ -30,6 +31,7 @@ export type UploadSession = {
   storedName: string | null;
   storageObjectId: number | null;
   providerConfirmedBytes: number;
+  sourceArchiveKey: string | null;
 };
 
 type SessionRow = {
@@ -51,6 +53,7 @@ type SessionRow = {
   stored_name: string | null;
   storage_object_id: string | null;
   provider_confirmed_bytes: string;
+  source_archive_key?: string | null;
 };
 
 function containerKind(kind: string) {
@@ -104,6 +107,7 @@ function mapRow(row: SessionRow): UploadSession {
     storedName: row.stored_name,
     storageObjectId: row.storage_object_id ? Number(row.storage_object_id) : null,
     providerConfirmedBytes: Number(row.provider_confirmed_bytes ?? 0),
+    sourceArchiveKey: row.source_archive_key ?? null,
   };
 }
 
@@ -151,12 +155,13 @@ export async function reserveUpload(input: {
   const kind = input.category === "archive" ? "archive" : input.category === "document" ? "document" : "video";
   await purgeExpiredSessions(input.now);
   return withTransaction(async (client) => {
-    const submission = await client.query<{ id: string; reserved_bytes: string; stored_bytes: string }>(
-      "SELECT id, reserved_bytes, stored_bytes FROM submissions WHERE public_id = $1 FOR UPDATE",
+    const submission = await client.query<{ id: string; reserved_bytes: string; stored_bytes: string; intake_status: string }>(
+      "SELECT id, reserved_bytes, stored_bytes, intake_status FROM submissions WHERE public_id = $1 FOR UPDATE",
       [input.submissionId],
     );
     const row = submission.rows[0];
     if (!row) throw new Error("The submission id is missing.");
+    if (row.intake_status === "finalized") throw new Error("This submission is finalized. Nothing was changed.");
     const existing = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.submission_id = $1 AND u.client_file_key = $2`, [
       row.id,
       clientFileKey,
@@ -232,10 +237,13 @@ export async function reserveUpload(input: {
        RETURNING id`,
       [row.id, clientFileKey, kind, storageObjectId, input.size, expires.toISOString(), input.name, input.relativePath, input.mimeType, storedName],
     );
-    await client.query("UPDATE submissions SET reserved_bytes = reserved_bytes + $2, intake_status = 'uploading' WHERE id = $1", [
-      row.id,
-      input.size,
-    ]);
+    await client.query(
+      `UPDATE submissions
+       SET reserved_bytes = reserved_bytes + $2,
+           intake_status = CASE WHEN intake_status = 'finalized' THEN intake_status ELSE 'uploading' END
+       WHERE id = $1 AND intake_status <> 'finalized'`,
+      [row.id, input.size],
+    );
     if (storageObjectId) await attachContainer(client, storageObjectId, row.id, kind);
     const loaded = await client.query<SessionRow>(`${SESSION_SQL} WHERE u.id = $1`, [inserted.rows[0]?.id]);
     const session = loaded.rows[0];
@@ -260,6 +268,17 @@ export async function clearDriveSession(id: string) {
 
 export async function recordChunk(id: string, uploadedBytes: number, fileId?: string, sha256?: Buffer) {
   await withTransaction(async (client) => {
+    const owner = await client.query<{ intake_status: string }>(
+      `SELECT s.intake_status
+       FROM upload_sessions u
+       JOIN submissions s ON s.id = u.submission_id
+       WHERE u.id = $1
+       FOR UPDATE OF s`,
+      [id],
+    );
+    if (owner.rows[0]?.intake_status === "finalized") {
+      throw new Error("This submission is finalized. Nothing was changed.");
+    }
     if (!fileId) {
       await client.query(
         "UPDATE upload_sessions SET uploaded_bytes = $2, status = 'uploading', last_error = NULL, updated_at = now() WHERE id = $1 AND status <> 'completed'",
@@ -322,29 +341,37 @@ export async function releaseArchiveBytes(submissionPublicId: string, clientFile
   );
   const id = session.rows[0]?.id;
   if (!id) return;
-  await getPool().query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
-  await getPool().query(
-    `UPDATE archives
-     SET status = 'extracted', updated_at = now()
-     FROM upload_sessions sessions
-     WHERE sessions.id = $1 AND archives.storage_object_id = sessions.storage_object_id`,
-    [id],
-  );
+  await withTransaction(async (client) => {
+    await client.query("DELETE FROM upload_chunks WHERE upload_session_id = $1", [id]);
+    const updated = await client.query<{ submission_id: string }>(
+      `UPDATE archives
+       SET status = 'extracted', updated_at = now()
+       FROM upload_sessions sessions
+       WHERE sessions.id = $1 AND archives.storage_object_id = sessions.storage_object_id
+       RETURNING archives.submission_id::text`,
+      [id],
+    );
+    if (updated.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(updated.rows[0].submission_id), client);
+  });
 }
 
 export async function markArchiveExtractionFailed(submissionPublicId: string, clientFileKey: string) {
-  await getPool().query(
-    `UPDATE archives
-     SET status = 'failed', updated_at = now()
-     FROM upload_sessions sessions
-     JOIN submissions s ON s.id = sessions.submission_id
-     WHERE s.public_id = $1
-       AND sessions.client_file_key = $2
-       AND sessions.kind = 'archive'
-       AND archives.storage_object_id = sessions.storage_object_id
-       AND archives.status <> 'extracted'`,
-    [submissionPublicId, clientFileKey],
-  );
+  await withTransaction(async (client) => {
+    const updated = await client.query<{ submission_id: string }>(
+      `UPDATE archives
+       SET status = 'failed', updated_at = now()
+       FROM upload_sessions sessions
+       JOIN submissions s ON s.id = sessions.submission_id
+       WHERE s.public_id = $1
+         AND sessions.client_file_key = $2
+         AND sessions.kind = 'archive'
+         AND archives.storage_object_id = sessions.storage_object_id
+         AND archives.status <> 'extracted'
+       RETURNING archives.submission_id::text`,
+      [submissionPublicId, clientFileKey],
+    );
+    if (updated.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(updated.rows[0].submission_id), client);
+  });
 }
 
 export async function markUploadFailed(id: string, error: string) {
@@ -361,12 +388,29 @@ export async function getUpload(id: string) {
 
 export async function listUploads(submissionId: string) {
   const result = await getPool().query<SessionRow>(`${SESSION_SQL} WHERE s.public_id = $1 ORDER BY u.created_at`, [submissionId]);
-  return result.rows.map(mapRow);
+  const archives = await getPool().query<{ client_file_key: string; source_archive_key: string }>(
+    `SELECT files.client_file_key, archives.client_file_key AS source_archive_key
+     FROM videos files
+     JOIN archives ON archives.id = files.source_archive_id
+     JOIN submissions s ON s.id = files.submission_id
+     WHERE s.public_id = $1
+     UNION ALL
+     SELECT files.client_file_key, archives.client_file_key AS source_archive_key
+     FROM documents files
+     JOIN archives ON archives.id = files.source_archive_id
+     JOIN submissions s ON s.id = files.submission_id
+     WHERE s.public_id = $1`,
+    [submissionId],
+  );
+  const sourceByKey = new Map(archives.rows.map((row) => [row.client_file_key, row.source_archive_key]));
+  return result.rows.map((row) => mapRow({ ...row, source_archive_key: sourceByKey.get(row.client_file_key) ?? null }));
 }
 
 export function publicUpload(session: UploadSession) {
   return {
     uploadId: session.id,
+    clientFileKey: session.clientFileKey,
+    category: session.category,
     name: session.originalName,
     size: session.size,
     uploadedBytes: session.uploadedBytes,
@@ -374,6 +418,8 @@ export function publicUpload(session: UploadSession) {
     fileId: session.driveFileId,
     storedName: session.storedName,
     complete: session.storageStatus === "uploaded" && Boolean(session.driveFileId),
+    sourceArchiveKey: session.sourceArchiveKey,
+    error: session.error,
   };
 }
 

@@ -41,6 +41,7 @@ yarn-error.log*
 .env*
 !.env.example
 !.env.local.example
+!.env.disposable.example
 
 # vercel
 .vercel

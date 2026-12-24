@@ -24,7 +24,8 @@ describe("submission foundation", () => {
     assert.match(first.submissionId, /^PL-\d{4}-\d{4,}$/);
     assert.equal(second.submissionId, first.submissionId);
     assert.equal(typeof first.uploadToken, "string");
-    assert.equal(second.uploadToken, null);
+    assert.equal(typeof second.uploadToken, "string");
+    assert.notEqual(second.uploadToken, first.uploadToken);
     const consents = await getPool().query("SELECT accepted_at FROM consent_records");
     assert.equal(consents.rowCount, 1);
     assert.ok(consents.rows[0]?.accepted_at);
@@ -84,18 +85,18 @@ describe("submission foundation", () => {
       submissionId: created.submissionId,
       uploadToken: created.uploadToken,
       failedCount: 0,
-      record,
+      record: { ...record, email: "r.chen.same-name@northbank.edu" },
     });
     const again = await finalizePortalSubmission({
       config: null,
       submissionId: created.submissionId,
       uploadToken: created.uploadToken,
       failedCount: 0,
-      record,
+      record: { ...record, email: "r.chen.same-name@northbank.edu" },
     });
     assert.equal(finalized.alreadyFinalized, false);
     assert.equal(again.alreadyFinalized, true);
-    assert.equal(again.syncPending, false);
+    assert.equal(again.syncPending, true);
   });
 
   it("does not reuse a dog id after a rolled-back insert", async () => {
