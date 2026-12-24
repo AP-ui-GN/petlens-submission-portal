@@ -16,6 +16,10 @@ const record = {
   notes: "A Labrador is short-striding. The protocol covers the walkway. Side videos show the stride.",
 };
 
+function recordFor(suffix: string) {
+  return { ...record, email: `r.chen.${suffix}@northbank.edu` };
+}
+
 async function uploadedSubmission(suffix: string) {
   const created = await sampleSubmission(suffix);
   const key = crypto.randomUUID();
@@ -44,7 +48,7 @@ describe("finalized submission freeze", () => {
       submissionId: created.submissionId,
       uploadToken: created.uploadToken ?? "",
       failedCount: 0,
-      record,
+      record: recordFor("freeze"),
     });
     await assert.rejects(
       () => reserveUpload({
@@ -84,7 +88,7 @@ describe("finalized submission freeze", () => {
         submissionId: created.submissionId,
         uploadToken: created.uploadToken ?? "",
         failedCount: 0,
-        record,
+        record: recordFor("freeze-race"),
       }),
       reserveUpload({
         submissionId: created.submissionId,
@@ -134,7 +138,7 @@ describe("finalized submission freeze", () => {
       submissionId: created.submissionId,
       uploadToken: created.uploadToken ?? "",
       failedCount: 0,
-      record,
+      record: recordFor("freeze-mirror"),
     });
     await assert.rejects(() => reserveUpload({
       submissionId: created.submissionId,

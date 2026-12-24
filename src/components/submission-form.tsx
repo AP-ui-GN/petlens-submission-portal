@@ -114,27 +114,34 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
         headers: { "x-petlens-upload-token": tokenRef.current },
       })
         .then((response) => response.json())
-        .then((body: { uploads?: Array<{ clientFileKey?: string; name?: string; size?: number; category?: string; complete?: boolean; fileId?: string | null }> }) => {
+        .then((body: { uploads?: Array<{ clientFileKey?: string; name?: string; size?: number; uploadedBytes?: number; category?: string; complete?: boolean; fileId?: string | null; status?: string; error?: string | null; sourceArchiveKey?: string | null }> }) => {
           const restored = (body.uploads ?? []).flatMap((upload) => {
-            if (!upload.complete || !upload.clientFileKey || !upload.name) return [];
+            if (!upload.clientFileKey || !upload.name || upload.category === "archive") return [];
             const kind: "video" | "document" = upload.category === "document" ? "document" : "video";
             const file = new File([], upload.name);
+            const complete = Boolean(upload.complete && upload.fileId);
             return [{
               key: upload.clientFileKey,
               name: upload.name,
-              sourceKey: upload.clientFileKey,
+              sourceKey: upload.sourceArchiveKey ?? upload.clientFileKey,
               sourceName: upload.name,
               file,
               size: upload.size ?? 0,
-              uploadedBytes: upload.size ?? 0,
+              uploadedBytes: complete ? (upload.size ?? 0) : (upload.uploadedBytes ?? 0),
               kind,
               clientFileKey: upload.clientFileKey,
-              status: "uploaded" as const,
-              error: null,
+              archiveKey: upload.sourceArchiveKey ?? undefined,
+              status: complete ? "uploaded" as const : "failed" as const,
+              error: complete ? null : (upload.error || "Select this file again to finish the upload."),
               driveFileId: upload.fileId ?? undefined,
             }];
           });
-          if (restored.length > 0 && filesRef.current.length === 0) publish(restored);
+          if (restored.length > 0 && filesRef.current.length === 0) {
+            publish(restored);
+            if (restored.some((item) => item.status === "failed") && restored.some((item) => item.status === "uploaded")) {
+              setAwaitingPartial(true);
+            }
+          }
         })
         .catch(() => undefined);
     }
@@ -279,6 +286,11 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       setNotice("Add video files before submitting. Nothing was saved.");
       return;
     }
+    const dogProblem = dogs.find((dog) => dogNumberProblem(dog));
+    if (dogProblem) {
+      setNotice(dogNumberProblem(dogProblem));
+      return;
+    }
     setPending(true);
     try {
       const connected = await googleIsConnected();
@@ -394,9 +406,9 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
       label: dog.label,
       breedReported: dog.breedStatus === "provided" ? dog.breed || null : null,
       breedReportedStatus: dog.breedStatus,
-      ageMonths: dog.ageStatus === "provided" && dog.ageMonths ? Number(dog.ageMonths) : null,
+      ageMonths: providedNumber(dog.ageStatus, dog.ageMonths),
       ageMonthsStatus: dog.ageStatus,
-      weightKg: dog.weightStatus === "provided" && dog.weightKg ? Number(dog.weightKg) : null,
+      weightKg: providedNumber(dog.weightStatus, dog.weightKg),
       weightKgStatus: dog.weightStatus,
       claimedDogPublicId: dog.claimedDogPublicId || null,
       notes: dog.notes.trim() || null,
@@ -421,7 +433,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
         dogs: dogPlans,
         videos: videoPlans,
         documents: documentPlans,
-        contributors,
+        contributors: contributors.filter((contributor) => contributor.fullName.trim()),
       }),
     });
     const result = (await response.json()) as SubmitResponse;
@@ -543,7 +555,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
               </div>
               <div className="space-y-3 p-4">
                 {contributors.map((contributor, index) => (
-                  <div key={`${contributor.role}-${index}`} className="grid gap-2 sm:grid-cols-3">
+                  <div key={`${contributor.role}-${index}`} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
                     <input className="border border-line px-2 py-1" placeholder="Full name" value={contributor.fullName} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, fullName: event.target.value } : item))} />
                     <input className="border border-line px-2 py-1" placeholder="Email, if known" value={contributor.email} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, email: event.target.value } : item))} />
                     <select className="border border-line bg-white px-2 py-1" value={contributor.role} onChange={(event) => setContributors((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, role: event.target.value } : item))}>
@@ -551,6 +563,9 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                       <option value="contributor">Contributor</option>
                       <option value="research_assistant">Research assistant</option>
                     </select>
+                    <button type="button" className="border border-line px-3 py-1 text-sm" onClick={() => setContributors((current) => current.filter((_, itemIndex) => itemIndex !== index))}>
+                      Remove
+                    </button>
                   </div>
                 ))}
                 <button type="button" className="border border-line px-3 py-1 text-sm" onClick={() => setContributors((current) => [...current, { fullName: "", email: "", role: "contributor" }])}>
@@ -755,6 +770,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
                 <SummaryItem label="Email" value={researcher.email} />
                 <SummaryItem label="Organization" value={researcher.organizationName} />
                 <SummaryItem label="Field" value={researcher.fieldOfResearch} />
+                <SummaryItem label="Research details" value={researcher.researchDetails.trim() || "Not entered"} />
                 <SummaryItem label="Video count" value={String(videos.length)} />
                 <SummaryItem label="Document count" value={String(documents.length)} />
                 <SummaryItem label="Dogs" value={dogs.length === 0 ? "None added" : dogs.map((dog, index) => dog.label.trim() || `Dog ${index + 1}`).join(", ")} />
@@ -925,6 +941,22 @@ function DropZone({
   );
 }
 
+function providedNumber(status: DogDraft["ageStatus"], value: string) {
+  if (status !== "provided" || !value.trim()) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function dogNumberProblem(dog: DogDraft) {
+  if (dog.ageStatus === "provided" && (!dog.ageMonths.trim() || !Number.isFinite(Number(dog.ageMonths)))) {
+    return "Enter the dog age in months, or mark age as unknown or not provided.";
+  }
+  if (dog.weightStatus === "provided" && (!dog.weightKg.trim() || !Number.isFinite(Number(dog.weightKg)))) {
+    return "Enter the dog weight in kilograms, or mark weight as unknown or not provided.";
+  }
+  return null;
+}
+
 function describeIncomingFile(file: File, nextKey: (name: string) => string, clientKey: (entryName: string) => string): Promise<{
   videos: LocalFile[];
   documents: LocalFile[];
@@ -944,7 +976,8 @@ async function classifyBrowserFile(file: File, nextKey: (name: string) => string
       const entries = await listZipEntries(file);
       return entriesToQueue(file, sourceKey, entries, nextKey, clientKey, clientKey(file.name));
     } catch {
-      return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey, clientKey(file.name))], documents: [], rejected: [] };
+      const archiveKey = clientKey(file.name);
+      return { videos: [queuedFile(file, sourceKey, file.name, file.size, "video", nextKey, archiveKey, archiveKey)], documents: [], rejected: [] };
     }
   }
   const classified = classifyDatasetFile(file.name, file.size);
@@ -1100,25 +1133,40 @@ async function waitForArchiveEntries(submissionId: string, token: string, groupe
       headers: { "x-petlens-upload-token": token },
     });
     const body = (await response.json()) as {
-      uploads?: { clientFileKey?: string; complete?: boolean; fileId?: string | null; name?: string }[];
-      archives?: { status?: string; message?: string | null }[];
+      uploads?: { clientFileKey?: string; complete?: boolean; fileId?: string | null; name?: string; size?: number; category?: string; sourceArchiveKey?: string | null }[];
+      archives?: { clientFileKey?: string; status?: string; message?: string | null }[];
     };
-    const failed = body.archives?.find((archive) => archive.status === "failed" || archive.status === "rejected");
+    const archiveKey = grouped[0]?.archiveKey ?? grouped[0]?.clientFileKey;
+    const archives = body.archives ?? [];
+    const failed = archives.find((archive) => (archive.clientFileKey === archiveKey || !archive.clientFileKey) && (archive.status === "failed" || archive.status === "rejected"));
     if (failed) throw new Error(failed.message || "Archive extraction failed.");
-    const pending = body.archives?.some((archive) => archive.status !== "extracted" && archive.status !== "rejected");
+    const pending = archives.some((archive) => archive.status !== "extracted" && archive.status !== "rejected");
     const uploads = body.uploads ?? [];
-    const outcomes = grouped.map((item) => {
-      const stored = uploads.find((upload) => upload.clientFileKey === item.clientFileKey && upload.complete && upload.fileId);
-      return {
-        name: item.name,
-        ok: Boolean(stored),
-        fileId: stored?.fileId ?? undefined,
-        kind: item.kind,
-        size: item.size,
-        message: stored ? undefined : "Archive extraction is not finished.",
-      };
-    });
-    if (!pending && outcomes.every((item) => item.ok)) return outcomes;
+    const previewed = grouped.some((item) => item.archiveKey && item.name !== item.sourceName);
+    const outcomes = previewed
+      ? grouped.map((item) => {
+          const stored = uploads.find((upload) => upload.clientFileKey === item.clientFileKey && upload.complete && upload.fileId);
+          return {
+            name: item.name,
+            ok: Boolean(stored),
+            fileId: stored?.fileId ?? undefined,
+            kind: item.kind,
+            size: item.size,
+            clientFileKey: item.clientFileKey,
+            message: stored ? undefined : "Archive extraction is not finished.",
+          };
+        })
+      : uploads
+          .filter((upload) => upload.sourceArchiveKey === archiveKey && upload.complete && upload.fileId && upload.category !== "archive")
+          .map((upload) => ({
+            name: upload.name ?? "extracted file",
+            ok: true as const,
+            fileId: upload.fileId ?? undefined,
+            kind: upload.category === "document" ? "document" as const : "video" as const,
+            size: upload.size,
+            clientFileKey: upload.clientFileKey,
+          }));
+    if (!pending && outcomes.length > 0 && outcomes.every((item) => item.ok)) return outcomes;
     await new Promise((resolve) => setTimeout(resolve, 2000));
   }
   throw new Error("Archive extraction is not finished.");

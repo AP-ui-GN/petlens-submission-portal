@@ -31,6 +31,7 @@ export type UploadSession = {
   storedName: string | null;
   storageObjectId: number | null;
   providerConfirmedBytes: number;
+  sourceArchiveKey: string | null;
 };
 
 type SessionRow = {
@@ -52,6 +53,7 @@ type SessionRow = {
   stored_name: string | null;
   storage_object_id: string | null;
   provider_confirmed_bytes: string;
+  source_archive_key?: string | null;
 };
 
 function containerKind(kind: string) {
@@ -105,6 +107,7 @@ function mapRow(row: SessionRow): UploadSession {
     storedName: row.stored_name,
     storageObjectId: row.storage_object_id ? Number(row.storage_object_id) : null,
     providerConfirmedBytes: Number(row.provider_confirmed_bytes ?? 0),
+    sourceArchiveKey: row.source_archive_key ?? null,
   };
 }
 
@@ -385,7 +388,22 @@ export async function getUpload(id: string) {
 
 export async function listUploads(submissionId: string) {
   const result = await getPool().query<SessionRow>(`${SESSION_SQL} WHERE s.public_id = $1 ORDER BY u.created_at`, [submissionId]);
-  return result.rows.map(mapRow);
+  const archives = await getPool().query<{ client_file_key: string; source_archive_key: string }>(
+    `SELECT files.client_file_key, archives.client_file_key AS source_archive_key
+     FROM videos files
+     JOIN archives ON archives.id = files.source_archive_id
+     JOIN submissions s ON s.id = files.submission_id
+     WHERE s.public_id = $1
+     UNION ALL
+     SELECT files.client_file_key, archives.client_file_key AS source_archive_key
+     FROM documents files
+     JOIN archives ON archives.id = files.source_archive_id
+     JOIN submissions s ON s.id = files.submission_id
+     WHERE s.public_id = $1`,
+    [submissionId],
+  );
+  const sourceByKey = new Map(archives.rows.map((row) => [row.client_file_key, row.source_archive_key]));
+  return result.rows.map((row) => mapRow({ ...row, source_archive_key: sourceByKey.get(row.client_file_key) ?? null }));
 }
 
 export function publicUpload(session: UploadSession) {
@@ -400,6 +418,8 @@ export function publicUpload(session: UploadSession) {
     fileId: session.driveFileId,
     storedName: session.storedName,
     complete: session.storageStatus === "uploaded" && Boolean(session.driveFileId),
+    sourceArchiveKey: session.sourceArchiveKey,
+    error: session.error,
   };
 }
 

@@ -255,35 +255,45 @@ function videoGaps(video: Record<string, unknown>) {
     gaitStatus: String(video.gait_type_status ?? "not_provided"),
     slowMotionStatus: String(video.is_slow_motion_status ?? "not_provided"),
     permissionStatus: String(video.usage_permission_status ?? "not_provided"),
+    movementDirectionStatus: String(video.movement_direction_status ?? "not_provided"),
+    visibleLimbsStatus: String(video.visible_limbs_status ?? "not_provided"),
+    wholeDogVisibleStatus: String(video.whole_dog_visible_status ?? "not_provided"),
+    cameraPositionStatus: String(video.camera_position_status ?? "not_provided"),
+    videoQualityStatus: String(video.video_quality_status ?? "not_provided"),
+    lightingStatus: String(video.lighting_status ?? "not_provided"),
+    recordingDeviceStatus: String(video.recording_device_status ?? "not_provided"),
   });
 }
 
 async function FailedJobs({ csrf, submission }: { csrf: string; submission: string }) {
-  const jobs = await getPool().query<{ id: string; kind: string; last_error: string | null; attempts: number; max_attempts: number; payload: Record<string, unknown> }>(
-    "SELECT id::text, kind, last_error, attempts, max_attempts, payload FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 50",
+  const jobs = await getPool().query<{ id: string; kind: string; status: string; last_error: string | null; attempts: number; max_attempts: number; payload: Record<string, unknown> }>(
+    "SELECT id::text, kind, status, last_error, attempts, max_attempts, payload FROM jobs WHERE status IN ('failed', 'queued', 'running') ORDER BY id DESC",
   );
   const { submissionPublicIdForJob } = await import("@/server/jobs/submission");
   const visible = [];
   for (const job of jobs.rows) {
     const owner = await submissionPublicIdForJob(job.kind, job.payload ?? {});
     if (owner === submission) visible.push(job);
+    if (visible.length >= 50) break;
   }
   if (visible.length === 0) return null;
   return (
     <div className="mt-4">
-      <h3 className="font-semibold text-navy">Failed jobs</h3>
+      <h3 className="font-semibold text-navy">Background jobs</h3>
       <ul>
         {visible.map((job) => (
           <li key={job.id} className="mt-2">
-            {submission} · {job.kind} · attempt {job.attempts}/{job.max_attempts} · {job.last_error ?? ""}
-            <form className="mt-1" method="post" action="/api/admin/jobs">
-              <input type="hidden" name="csrf" value={csrf} />
-              <input type="hidden" name="id" value={job.id} />
-              <input type="hidden" name="submission" value={submission} />
-              <button className="border border-line px-2 py-1" type="submit">
-                Retry job
-              </button>
-            </form>
+            {submission} · {job.kind} · {job.status} · attempt {job.attempts}/{job.max_attempts} · {job.last_error ?? ""}
+            {job.status === "failed" ? (
+              <form className="mt-1" method="post" action="/api/admin/jobs">
+                <input type="hidden" name="csrf" value={csrf} />
+                <input type="hidden" name="id" value={job.id} />
+                <input type="hidden" name="submission" value={submission} />
+                <button className="border border-line px-2 py-1" type="submit">
+                  Retry job
+                </button>
+              </form>
+            ) : null}
           </li>
         ))}
       </ul>

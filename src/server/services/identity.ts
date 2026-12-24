@@ -7,7 +7,8 @@ import { isUuid } from "@/lib/ids";
 export type FieldStatus = "provided" | "unknown" | "not_provided" | "not_applicable";
 
 function assertProvidedValue(label: string, status: FieldStatus, value: unknown) {
-  if (status === "provided" && (value == null || value === "")) {
+  if (status !== "provided") return;
+  if (value == null || value === "" || (typeof value === "number" && !Number.isFinite(value))) {
     throw new Error(`The ${label} is marked provided but has no value. Nothing was changed.`);
   }
 }
@@ -411,7 +412,8 @@ export async function replaceSubmissionContributors(
   await getPool().query("DELETE FROM submission_contributors WHERE submission_id = $1", [submissionId]);
   for (const contributor of contributors) {
     const fullName = contributor.fullName.trim();
-    if (!fullName || !roles.has(contributor.role)) {
+    if (!fullName) continue;
+    if (!roles.has(contributor.role)) {
       throw new Error("Each additional researcher needs a name and a recognized role. Nothing was changed.");
     }
     await getPool().query(

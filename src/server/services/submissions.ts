@@ -317,6 +317,7 @@ export async function finalizePortalSubmission(input: {
       [access.id],
     );
     if (locked.rows[0]?.intake_status === "finalized") return;
+    await persistOpenSubmissionRecord(client, access.id, input.record);
     const openUpload = await client.query<{ id: string; planned_size: string }>(
       `SELECT id, planned_size::text FROM upload_sessions
        WHERE submission_id = $1 AND status IN ('reserved', 'uploading', 'finalizing')
@@ -354,6 +355,40 @@ export async function finalizePortalSubmission(input: {
     );
   });
   return { submissionId: input.submissionId, partial, syncPending: true, alreadyFinalized: false, ...receipt };
+}
+
+async function persistOpenSubmissionRecord(
+  client: PoolClient,
+  submissionId: number,
+  record: {
+    fullName: string;
+    email: string;
+    organizationName: string;
+    fieldOfResearch: string;
+    researchDetails: string;
+    notes: string;
+  },
+) {
+  const consent = await client.query<{ accepted_email: string }>(
+    "SELECT accepted_email::text AS accepted_email FROM consent_records WHERE submission_id = $1",
+    [submissionId],
+  );
+  const acceptedEmail = consent.rows[0]?.accepted_email?.trim().toLowerCase() ?? "";
+  if (!acceptedEmail || acceptedEmail !== record.email.trim().toLowerCase()) {
+    throw new SubmissionNotSaved("The email must match the consent record. Nothing was changed.");
+  }
+  const organization = await client.query<{ id: string }>(
+    `INSERT INTO organizations (name, name_normalized) VALUES ($1, $2)
+     ON CONFLICT (name_normalized) DO UPDATE SET name = organizations.name
+     RETURNING id`,
+    [record.organizationName, record.organizationName.trim().toLowerCase()],
+  );
+  await client.query(
+    `UPDATE submissions
+     SET organization_id = $2, field_of_research = $3, research_details = $4, notes = $5, updated_at = now()
+     WHERE id = $1 AND intake_status <> 'finalized'`,
+    [submissionId, organization.rows[0]?.id, record.fieldOfResearch, record.researchDetails, record.notes],
+  );
 }
 
 export function dailyByteLimit() {

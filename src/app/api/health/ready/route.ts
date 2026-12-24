@@ -14,9 +14,9 @@ export async function GET() {
   const environment = validateRuntimeEnv();
   const googleMissing = missingGoogleEnv();
   const storage = readGoogleConfig() && googleMissing.length === 0 ? "configured" : "not-configured";
-  const missing = [...environment.missing, ...googleMissing];
+  const missing = [...new Set([...environment.missing, ...googleMissing])];
   if (!environment.ok || storage !== "configured") {
-    return NextResponse.json({ ok: false, database: "ok", storage, missing }, { status: 503 });
+    return NextResponse.json({ ok: false, database: "ok", storage, missing, forbidden: environment.forbidden }, { status: 503 });
   }
-  return NextResponse.json({ ok: true, database: "ok", storage, missing: [] });
+  return NextResponse.json({ ok: true, database: "ok", storage, missing: [], forbidden: [] });
 }

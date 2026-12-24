@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminFromSession, csrfMatches, roleAllows } from "@/server/auth/admin";
 import { originAllowed, redirectTo } from "@/server/security/origin";
+import { recordBelongsToSubmission } from "@/server/services/admin-scope";
 import { softDeleteRecord } from "@/server/services/identity";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,9 @@ export async function POST(request: Request) {
   const submission = String(form?.get("submission") ?? "");
   if ((kind !== "video" && kind !== "document") || !publicId) {
     return NextResponse.json({ ok: false, message: "The record is missing." }, { status: 400 });
+  }
+  if (!(await recordBelongsToSubmission(kind, publicId, submission))) {
+    return NextResponse.json({ ok: false, message: "That record does not belong to this submission." }, { status: 403 });
   }
   try {
     await softDeleteRecord({ kind, publicId, adminId: admin.userId });

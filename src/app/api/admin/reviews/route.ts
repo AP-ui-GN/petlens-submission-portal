@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { adminFromSession, csrfMatches, roleAllows } from "@/server/auth/admin";
 import { originAllowed, redirectTo } from "@/server/security/origin";
+import { videoBelongsToSubmission } from "@/server/services/admin-scope";
 import { reviewVideo } from "@/server/services/review";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +26,9 @@ export async function POST(request: Request) {
   const submission = String(form?.get("submission") ?? json?.submission ?? "");
   if (!videoId || !["approved", "rejected", "testing", "on_hold"].includes(decision)) {
     return NextResponse.json({ ok: false, message: "The review is incomplete." }, { status: 400 });
+  }
+  if (!(await videoBelongsToSubmission(videoId, submission))) {
+    return NextResponse.json({ ok: false, message: "That video does not belong to this submission." }, { status: 403 });
   }
   try {
     const saved = await reviewVideo({ videoPublicId: videoId, decision, reason, adminId: admin.userId });

@@ -15,10 +15,14 @@ describe("recording quality", () => {
       gaitStatus: "not_applicable",
       slowMotionStatus: "not_provided",
       permissionStatus: "not_provided",
+      movementDirectionStatus: "not_provided",
+      lightingStatus: "unknown",
     });
-    assert.deepEqual(gaps.unknown, ["recording date"]);
+    assert.deepEqual(gaps.unknown, ["recording date", "lighting"]);
     assert.equal(gaps.missing.includes("dog"), true);
     assert.equal(gaps.missing.includes("surface"), true);
+    assert.equal(gaps.missing.includes("movement direction"), true);
+    assert.equal(gaps.unknown.includes("lighting"), true);
     assert.equal(gaps.missing.includes("recording date"), false);
     assert.equal(gaps.awaitingReview, true);
     assert.equal(gaps.organized, false);

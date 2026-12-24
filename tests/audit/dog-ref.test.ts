@@ -72,7 +72,7 @@ describe("dog plan identity", () => {
       submissionId: created.submissionId,
       uploadToken: created.uploadToken ?? "",
       failedCount: 0,
-      record,
+      record: { ...record, email: "r.chen.dog-split@northbank.edu" },
       dogs: [
         { clientRef: dogA, label: "A", breedReported: "Mix", breedReportedStatus: "provided", files: [first] },
         { clientRef: dogB, label: "B", breedReportedStatus: "unknown", ageMonthsStatus: "not_provided", weightKgStatus: "unknown", files: [second] },

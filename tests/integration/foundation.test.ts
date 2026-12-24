@@ -85,14 +85,14 @@ describe("submission foundation", () => {
       submissionId: created.submissionId,
       uploadToken: created.uploadToken,
       failedCount: 0,
-      record,
+      record: { ...record, email: "r.chen.same-name@northbank.edu" },
     });
     const again = await finalizePortalSubmission({
       config: null,
       submissionId: created.submissionId,
       uploadToken: created.uploadToken,
       failedCount: 0,
-      record,
+      record: { ...record, email: "r.chen.same-name@northbank.edu" },
     });
     assert.equal(finalized.alreadyFinalized, false);
     assert.equal(again.alreadyFinalized, true);
