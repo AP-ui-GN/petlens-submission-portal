@@ -1,6 +1,6 @@
 # PetLens final release execution report
 
-Prepared: 23 Dec 2026, about 11:40 PM America/New_York.
+Prepared: 23 Dec 2026, about 11:52 PM America/New_York.
 
 This report records the CI, OAuth, and live-integration validation pass. It separates remote CI, local tests, and live Google checks. Nothing was merged or deployed. Operational Drive, `Data - PETLENS FORM`, and `PL-2026-0001` were not modified. No background job was processed. Production intake stayed closed.
 
@@ -10,11 +10,11 @@ This report records the CI, OAuth, and live-integration validation pass. It sepa
 | --- | --- |
 | Repository | `AP-ui-GN/petlens-submission-portal` |
 | Branch | `cursor/controlled-integration-readiness-e680` |
-| Commit validated in this pass | `69327a4b8a25ca271002ff09e145a586e3eaf684` |
+| Commit validated in this pass | `3c329b529031df1e2a3f18bc89ed2f134ca5a047` |
 | Working tree at start | clean |
-| Local and remote branch | matched `69327a4` |
+| Local and remote branch | matched `3c329b5` |
 | `main` | `c0cdba8a2aacaebe27e18c562876fa5461e00638` |
-| Ancestry | 31 commits ahead of `main`, 0 behind |
+| Ancestry | 32 commits ahead of `main`, 0 behind |
 | Ending commit | the commit that contains this report |
 
 PRs #8, #11, and #13 were not changed.
@@ -27,17 +27,17 @@ GitHub reported the pull request mergeable against `main`, with no conflicts. It
 
 ## 3. CI results for the validated commit
 
-On `69327a4b8a25ca271002ff09e145a586e3eaf684`:
+On `3c329b529031df1e2a3f18bc89ed2f134ca5a047`:
 
-| Check | Push run `51509321837` | Pull request run `51509328281` |
+| Check | Push run `51510847801` | Pull request run `51510853559` |
 | --- | --- | --- |
-| `verify` | success, 23 Dec 2026, 11:37 PM America/New_York | success, 23 Dec 2026, 11:37 PM America/New_York |
-| `browser` | success, 23 Dec 2026, 11:30 PM America/New_York | success, 23 Dec 2026, 11:30 PM America/New_York |
-| `docker` | success, 23 Dec 2026, 11:30 PM America/New_York | success, 23 Dec 2026, 11:30 PM America/New_York |
+| `verify` | success, 23 Dec 2026, 11:49 PM America/New_York | success, 23 Dec 2026, 11:48 PM America/New_York |
+| `browser` | success, 23 Dec 2026, 11:40 PM America/New_York | success, 23 Dec 2026, 11:40 PM America/New_York |
+| `docker` | success, 23 Dec 2026, 11:40 PM America/New_York | success, 23 Dec 2026, 11:40 PM America/New_York |
 
-Both workflow runs concluded `success`. Status for `69327a4`: VERIFIED.
+Both workflow runs concluded `success`. Status for `3c329b5`: VERIFIED.
 
-The previous commit `025c475` also passed `verify`, `browser`, and `docker`. That earlier result does not verify a later commit.
+The previous commits `025c475` and `69327a4` also passed `verify`, `browser`, and `docker`. Those earlier results do not verify a later commit.
 
 A later documentation commit, if present, needs its own remote CI result.
 
@@ -80,7 +80,7 @@ The documented authorize command was started:
 PETLENS_OAUTH_ENV_FILE=.env.disposable.local npx tsx scripts/recover-google-oauth.ts authorize
 ```
 
-The script printed `WAITING_FOR_AUTHORIZATION` and wrote the authorization URL to `/tmp/petlens-oauth-url.txt`. Browser approval did not arrive. The script then printed `BLOCKED` with `Authorization timed out. Nothing was changed.` `TOKEN_OK` was not printed. `.env.disposable.local` was not rewritten. The expired refresh token was not retried. No authorization code, refresh token, or client secret was printed or committed.
+The script printed `WAITING_FOR_AUTHORIZATION` and wrote the authorization URL to `/tmp/petlens-oauth-url.txt`. Browser approval did not arrive. The script then printed `BLOCKED` with `Authorization timed out. Nothing was changed.` A second authorize run also timed out the same way. `TOKEN_OK` was not printed. `.env.disposable.local` was not rewritten. The expired refresh token was not retried. No authorization code, refresh token, or client secret was printed or committed.
 
 Browser approval by `petlens.app@gmail.com` is still required. The callback must reach this machine at `http://127.0.0.1:53682/callback`. Opening the URL on a different computer sends that callback to the other computer, and this script does not receive it.
 
@@ -181,7 +181,7 @@ No staging host, staging database, or staging Google resources have been provisi
 ## Verdict
 
 - Application development complete? Yes for the implemented submission portal. Live Google integration is not verified.
-- Release candidate ready for review? Yes. PR #14 is open, and `69327a4` passed remote CI.
+- Release candidate ready for review? Yes. PR #14 is open, and `3c329b5` passed remote CI.
 - Safe to merge? No. Live Google verification and authorization blockers remain.
 - Safe for staging? No. No staging host is provisioned, and OAuth is not authorized.
 - Safe for controlled external testing? No. OAuth is not authorized. After recovery, testing stays on disposable resources.
