@@ -31,6 +31,7 @@ describe("production runtime configuration", () => {
     assert.equal(bypass.ok, false);
     assert.deepEqual(bypass.forbidden, ["PETLENS_SKIP_DRIVE"]);
     assert.throws(() => assertProductionRuntime({ PETLENS_ENV: "production" } as unknown as NodeJS.ProcessEnv), /incomplete/);
+    assert.throws(() => assertProductionRuntime({ ...complete, PETLENS_ADMIN_DEV_LOGIN: "1" }), /PETLENS_ADMIN_DEV_LOGIN/);
     assert.equal(assertProductionRuntime(complete).ok, true);
   });
 });

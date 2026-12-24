@@ -76,7 +76,7 @@ Admin sign-in verifies a Google ID token locally. If the admin client differs fr
 
 ## Startup failure
 
-When `PETLENS_ENV=production`, the web process and the worker refuse to start if `DATABASE_URL`, `DATABASE_MIGRATE_URL`, `PETLENS_DATA_KEY`, or any Google name is missing, if `PETLENS_DATA_KEY` is not 32-byte hex, or if `PETLENS_SKIP_DRIVE=1` or `PETLENS_ADMIN_DEV_LOGIN=1` is set.
+When `PETLENS_ENV=production`, the web process and the worker refuse to start if `DATABASE_URL`, `DATABASE_MIGRATE_URL`, `PETLENS_DATA_KEY`, or any Google name is missing, if `PETLENS_DATA_KEY` is not 32-byte hex, or if `PETLENS_SKIP_DRIVE=1` or `PETLENS_ADMIN_DEV_LOGIN=1` is set. The web process exits with status 1. It does not stay up to serve a half-configured site.
 
 ## Deploy and roll back
 
