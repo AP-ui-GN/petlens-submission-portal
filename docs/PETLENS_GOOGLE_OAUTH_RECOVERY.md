@@ -21,7 +21,7 @@ PETLENS_OAUTH_ENV_FILE=.env.disposable.local npx tsx scripts/recover-google-oaut
 ```
 
 5. Open the URL written to `/tmp/petlens-oauth-url.txt`. Sign in as `petlens.app@gmail.com` and approve Drive and Sheets access.
-6. The script writes the new refresh token back to the env file and prints only `TOKEN_OK` or a blocked status.
+6. The script writes the new refresh token back to the env file and prints only `TOKEN_OK` or a blocked status. `TOKEN_OK` means the refreshed token succeeded for both Drive and Sheets. A written token alone is not enough.
 7. Repeat the check for `.env.local` only if that file should use the same new token:
 
 ```bash

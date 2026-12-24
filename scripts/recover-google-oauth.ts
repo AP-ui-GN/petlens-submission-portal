@@ -45,7 +45,19 @@ async function refreshStatus() {
     console.log(JSON.stringify({ status: "BLOCKED", reason: "The Google account is not petlens.app@gmail.com." }));
     process.exit(2);
   }
-  console.log(JSON.stringify({ status: "TOKEN_OK", account: email }));
+  const sheetId = process.env.GOOGLE_SHEET_ID?.trim() ?? "";
+  if (!sheetId) {
+    console.log(JSON.stringify({ status: "BLOCKED", reason: "GOOGLE_SHEET_ID is missing. Drive access alone is not enough." }));
+    process.exit(2);
+  }
+  const sheet = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(sheetId)}?fields=properties.title`, {
+    headers: { authorization: `Bearer ${payload.access_token}` },
+  });
+  if (!sheet.ok) {
+    console.log(JSON.stringify({ status: "BLOCKED", reason: "Google Sheets did not accept the refreshed access." }));
+    process.exit(2);
+  }
+  console.log(JSON.stringify({ status: "TOKEN_OK", account: email, drive: "ok", sheets: "ok" }));
 }
 
 function writeRefreshToken(refreshToken: string) {
