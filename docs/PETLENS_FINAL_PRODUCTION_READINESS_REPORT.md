@@ -16,8 +16,9 @@ This report separates implemented code, local tests, remote CI, and live Google 
 | Remote branch at start | `6139e26` |
 | Default branch | `main` at `c0cdba8a2aacaebe27e18c562876fa5461e00638` |
 | Ancestry | branch was ahead of `main` and not behind it |
-| Open pull requests | #8, #11, and #13. None of those heads is this branch |
-| This branch pull request at start | none |
+| Open pull requests | #8, #11, #13, and #14 |
+| This branch pull request | #14, `https://github.com/AP-ui-GN/petlens-submission-portal/pull/14` |
+| Mergeable against `main` | yes, no conflicts at the last check |
 
 Unrelated work from PRs #8, #11, and #13 was not mixed into this branch.
 
@@ -136,7 +137,15 @@ Run `51498232478` on `6139e26`:
 | `browser` | success | 23 Dec 2026, 10:13 PM America/New_York |
 | `docker` | success | 23 Dec 2026, 10:14 PM America/New_York |
 
-Remote CI for the new commit is required after the push.
+Run `51503871853` (push) and run `51503890731` (pull request) on `a38e671`:
+
+| Check | Push run | Pull request run |
+| --- | --- | --- |
+| `verify` | success, 23 Dec 2026, 11:00 PM America/New_York | success, 23 Dec 2026, 11:00 PM America/New_York |
+| `browser` | success, 23 Dec 2026, 10:52 PM America/New_York | success, 23 Dec 2026, 10:52 PM America/New_York |
+| `docker` | success, 23 Dec 2026, 10:52 PM America/New_York | success, 23 Dec 2026, 10:52 PM America/New_York |
+
+Both runs completed with conclusion `success`. The `verify` job ran lint, typecheck, `npm test`, the Python client tests, and the production build. The `browser` job ran the Playwright submission test. The `docker` job built the web and worker images.
 
 ## N. Deployment readiness
 
@@ -192,7 +201,7 @@ These are genuine production blockers. No permission was invented.
 6. Background processing production-ready. Locally tested. Outstanding live jobs were left queued because OAuth is invalid.
 7. Google Drive integration verified. No. OAuth is expired.
 8. Google Sheets integration verified. No. OAuth is expired.
-9. Safe for independent code review. Yes, after remote CI on the new commit.
+9. Safe for independent code review. Yes. Remote CI passed on `a38e671`.
 10. Safe to merge. No. Live Google verification and authorization blockers remain.
 11. Safe for staging deployment. No. No staging host is provisioned, and OAuth is expired.
 12. Safe for controlled external testing. No. OAuth is expired. After recovery, testing stays on disposable resources.

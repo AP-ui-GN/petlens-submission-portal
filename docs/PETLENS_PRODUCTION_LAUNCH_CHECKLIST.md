@@ -22,6 +22,8 @@ Older launch notes remain in earlier reports. This file is the current checklist
 | Python download client | 7 tests passed |
 | Browser submission | passed on the local skip-Drive portal |
 | GitHub Actions `51498232478` | `verify`, `browser`, and `docker` succeeded on `6139e26` |
+| GitHub Actions `51503871853` and `51503890731` | `verify`, `browser`, and `docker` succeeded on `a38e671` |
+| Pull request | #14, mergeable, no conflicts at the last check |
 | Docker in this workspace | Not installed. Images were not rebuilt here |
 
 Fixes in this pass:
@@ -115,7 +117,7 @@ Merge only after remote CI passes on the new commit and a reviewer accepts the b
 
 ## Verdicts
 
-SAFE FOR INDEPENDENT REVIEW. Yes, after remote CI on the new commit.
+SAFE FOR INDEPENDENT REVIEW. Yes. Remote CI passed on `a38e671`.
 
 SAFE TO MERGE. No. Live Google verification and institutional authorization remain open.
 
