@@ -6,7 +6,7 @@ import { withTransaction } from "@/server/db/tx";
 import { decryptJson, encryptJson } from "@/server/security/secret";
 import { storedObjectName } from "@/server/storage/naming";
 import { dailyByteLimit } from "@/server/services/submissions";
-import { enqueueSheetSyncIfFinalized } from "@/server/google/sync-queue";
+import { storageProviderName } from "@/server/storage/runtime";
 
 const SESSION_MS = 24 * 60 * 60 * 1000;
 
@@ -201,9 +201,9 @@ export async function reserveUpload(input: {
     if (!daily.rows[0]) throw new Error("The daily upload limit has been reached. Try again tomorrow.");
     const storage = await client.query<{ id: string }>(
       `INSERT INTO storage_objects (provider, stored_name, original_filename, size_bytes, mime_type, file_extension, status)
-       VALUES ('gdrive', 'pending', $1, $2, $3, $4, 'pending')
+       VALUES ($5, 'pending', $1, $2, $3, $4, 'pending')
        RETURNING id`,
-      [input.name, input.size, input.mimeType, fileExtension(input.name)],
+      [input.name, input.size, input.mimeType, fileExtension(input.name), storageProviderName()],
     );
     const storageObjectId = storage.rows[0]?.id;
     let publicFileId = "";
@@ -302,7 +302,7 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
     if (row.storage_object_id) {
       await client.query(
         `UPDATE storage_objects
-         SET status = 'stored', provider_object_id = $2, stored_at = now(), size_bytes = $3, sha256 = COALESCE($4, sha256),
+         SET status = 'stored', provider = $5, provider_object_id = $2, stored_at = now(), size_bytes = $3, sha256 = COALESCE($4, sha256),
              container_id = COALESCE(container_id, (
                SELECT containers.id
                FROM upload_sessions sessions
@@ -316,7 +316,7 @@ export async function recordChunk(id: string, uploadedBytes: number, fileId?: st
                LIMIT 1
              ))
          WHERE id = $1`,
-        [row.storage_object_id, fileId, uploadedBytes, sha256 ?? null],
+        [row.storage_object_id, fileId, uploadedBytes, sha256 ?? null, storageProviderName()],
       );
     }
     if (row.kind !== "archive") {
@@ -351,7 +351,7 @@ export async function releaseArchiveBytes(submissionPublicId: string, clientFile
        RETURNING archives.submission_id::text`,
       [id],
     );
-    if (updated.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(updated.rows[0].submission_id), client);
+    void updated;
   });
 }
 
@@ -370,7 +370,7 @@ export async function markArchiveExtractionFailed(submissionPublicId: string, cl
        RETURNING archives.submission_id::text`,
       [submissionPublicId, clientFileKey],
     );
-    if (updated.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(updated.rows[0].submission_id), client);
+    void updated;
   });
 }
 

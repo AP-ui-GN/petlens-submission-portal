@@ -8,29 +8,28 @@ import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { classifyDatasetFile, fileExtension, mimeTypeFor } from "@/lib/research-files";
 import type { UploadLimits } from "@/lib/limits";
 import type { FileOutcome } from "@/lib/upload-session";
-import { readGoogleConfig, type GoogleConfig } from "@/server/google/config";
-import { requestAccessToken } from "@/server/google/auth";
-import { SubmissionNotSaved } from "@/server/google/errors";
-import { downloadDriveFile, findSubmissionFolder, sessionDriveUploader } from "@/server/storage/adapters/google-drive";
-import { authorizeMutableSubmission, prepareDriveTree } from "@/server/services/submissions";
+import { SubmissionNotSaved } from "@/server/errors";
+import { authorizeMutableSubmission } from "@/server/services/submissions";
+import { currentStorage } from "@/server/storage/runtime";
+import { prepareSubmissionTree } from "@/server/storage/tree";
+import { downloadStoredObject } from "@/server/storage/download";
 import { receiveStagedFile } from "@/server/uploads/incoming";
 import { getUpload, markArchiveExtractionFailed, recordChunk, releaseArchiveBytes, reserveUpload } from "@/server/uploads/sessions";
 import { materializeStaged, pushStagedBytes, stageLocalFile } from "@/server/uploads/staging";
 import { extractArchive, fileStartsWithZipMagic } from "@/server/uploads/extract-zip";
 import { entryClientKeys } from "@/server/uploads/zip-identity";
 
-export async function openSubmission(input: { config: GoogleConfig; submissionId: string; fetchImpl?: typeof fetch }) {
-  const tree = await prepareDriveTree(input.config, input.submissionId, input.fetchImpl ?? fetch);
+export async function openSubmission(input: { submissionId: string }) {
+  const tree = await prepareSubmissionTree(input.submissionId);
   return { submissionId: input.submissionId, folderId: tree.rootId };
 }
 
 export async function uploadOneFile(input: {
-  config: GoogleConfig | null;
+  config?: unknown;
   request: Request;
   limits: UploadLimits;
   fetchImpl?: typeof fetch;
 }): Promise<{ submissionId: string; ok: boolean; files: FileOutcome[] }> {
-  const fetchImpl = input.fetchImpl ?? fetch;
   const received = await receiveStagedFile(input.request, input.limits.maxFileBytes, async (fields, filename) => {
     const submissionId = fields.submissionId?.trim() ?? "";
     const access = await authorizeMutableSubmission(submissionId, fields.uploadToken ?? "");
@@ -55,10 +54,9 @@ export async function uploadOneFile(input: {
   const submissionId = received.fields.submissionId?.trim() ?? "";
   const access = await authorizeMutableSubmission(submissionId, received.fields.uploadToken ?? "");
   if (!access) throw new SubmissionNotSaved("The submission id is missing. Nothing was saved.");
-  if (!input.config) return storeLocally(received, input.limits);
-  const token = await requestAccessToken(input.config, fetchImpl);
+  await prepareSubmissionTree(submissionId);
   const containers = await containerMap(access.id);
-  const folderId = containers.root ?? (await findSubmissionFolder(token, submissionId, fetchImpl));
+  const folderId = containers.root;
   if (!folderId) throw new SubmissionNotSaved("The submission folder is missing. Nothing was saved.");
   const finished = await getUpload(received.sessionId);
   if (finished?.driveFileId && finished.storageStatus === "uploaded" && fileExtension(received.filename) !== ".zip") {
@@ -69,13 +67,12 @@ export async function uploadOneFile(input: {
     const cached = path.join(directory, "staged.bin");
     const stagedBytes = await materializeStaged(received.sessionId, cached);
     if (stagedBytes === 0 && finished?.driveFileId && fileExtension(received.filename) === ".zip") {
-      await downloadDriveFile(token, finished.driveFileId, cached, fetchImpl);
+      await downloadStoredObject(finished.driveFileId, cached);
     }
     const name = received.filename;
     const size = Number(received.fields.size);
     if ((await fileStartsWithZipMagic(cached)) || fileExtension(name) === ".zip") {
       const files = await storeArchive(
-        token,
         containers.dataset ?? folderId,
         containers.videos ?? folderId,
         containers.documents ?? folderId,
@@ -83,7 +80,6 @@ export async function uploadOneFile(input: {
         name,
         input.limits,
         0,
-        fetchImpl,
         { submissionId, clientFileKey: received.fields.clientFileKey, entries: received.fields.entries },
       );
       return { submissionId, ok: files.length > 0 && files.every((file) => file.ok), files };
@@ -91,7 +87,7 @@ export async function uploadOneFile(input: {
     const classified = classifyDatasetFile(name, size);
     if (classified.kind === "rejected") return { submissionId, ok: false, files: [{ name, ok: false, message: classified.reason }] };
     const parent = classified.kind === "video" ? (containers.videos ?? folderId) : (containers.documents ?? folderId);
-    const fileId = await storeNamedFile(token, parent, name, cached, mimeTypeFor(name), fetchImpl, {
+    const fileId = await storeNamedFile(parent, name, cached, mimeTypeFor(name), {
       submissionId,
       clientFileKey: received.fields.clientFileKey,
       category: classified.kind,
@@ -158,12 +154,10 @@ async function storeLocally(received: { sessionId: string; filename: string; fie
 }
 
 async function storeNamedFile(
-  token: string,
   folderId: string,
   name: string,
   diskPath: string,
   mime: string,
-  fetchImpl: typeof fetch,
   context: { submissionId: string; clientFileKey?: string; category: string; size: number; limits: UploadLimits },
 ) {
   if (!context.clientFileKey || !isUuid(context.clientFileKey)) {
@@ -190,14 +184,13 @@ async function storeNamedFile(
   if (session.uploadedBytes < session.size) await stageLocalFile(session.id, diskPath);
   const pushed = await pushStagedBytes({
     sessionId: session.id,
-    provider: sessionDriveUploader(token, fetchImpl),
+    provider: currentStorage(),
     containerId: folderId,
   });
   return pushed.fileId;
 }
 
 async function storeArchive(
-  token: string,
   datasetFolderId: string,
   videosFolderId: string,
   documentsFolderId: string,
@@ -205,7 +198,6 @@ async function storeArchive(
   archiveName: string,
   limits: UploadLimits,
   usedBytes: number,
-  fetchImpl: typeof fetch,
   context: { submissionId: string; clientFileKey?: string; entries?: string },
 ): Promise<FileOutcome[]> {
   if (!(await fileStartsWithZipMagic(zipPath))) {
@@ -220,7 +212,7 @@ async function storeArchive(
   }
   try {
     const zipSize = (await stat(zipPath)).size;
-    const archiveFileId = await storeNamedFile(token, datasetFolderId, archiveName, zipPath, "application/zip", fetchImpl, {
+    const archiveFileId = await storeNamedFile(datasetFolderId, archiveName, zipPath, "application/zip", {
       submissionId: context.submissionId,
       clientFileKey: context.clientFileKey,
       category: "archive",
@@ -289,11 +281,7 @@ async function queueArchiveExtraction(submissionId: string, clientFileKey: strin
   return "Archive stored. Extraction is queued.";
 }
 
-export async function extractStoredArchive(
-  archiveId: number,
-  fetchImpl: typeof fetch = fetch,
-  config: GoogleConfig | null = readGoogleConfig(),
-) {
+export async function extractStoredArchive(archiveId: number, _fetchImpl?: typeof fetch, _config?: unknown) {
   const archive = await getPool().query<{
     id: string;
     status: string;
@@ -302,10 +290,11 @@ export async function extractStoredArchive(
     public_id: string;
     plan: { entries?: { name?: string; clientFileKey?: string }[] } | null;
     provider_object_id: string | null;
+    provider: string | null;
     session_id: string;
   }>(
     `SELECT archives.id::text, archives.status, archives.client_file_key, archives.submission_id::text, s.public_id,
-            archives.plan, so.provider_object_id, sessions.id AS session_id
+            archives.plan, so.provider_object_id, so.provider, sessions.id AS session_id
      FROM archives
      JOIN submissions s ON s.id = archives.submission_id
      JOIN storage_objects so ON so.id = archives.storage_object_id
@@ -323,20 +312,16 @@ export async function extractStoredArchive(
     const zipPath = path.join(directory, "archive.zip");
     const staged = await materializeStaged(row.session_id, zipPath);
     if (staged === 0) {
-      if (!row.provider_object_id || row.provider_object_id.startsWith("local-")) {
-        throw new Error("The stored archive bytes are missing.");
-      }
-      if (!config) throw new Error("Google Drive is not connected.");
-      const token = await requestAccessToken(config, fetchImpl);
-      await downloadDriveFile(token, row.provider_object_id, zipPath, fetchImpl);
+      if (!row.provider_object_id) throw new Error("The stored archive bytes are missing.");
+      await downloadStoredObject(row.provider_object_id, zipPath, row.provider ?? undefined);
     }
     const extracted = await extractArchive(zipPath, directory, limits, 0, { entries: 0, bytes: 0 }, limits.maxArchiveExpandedBytes, "archive.zip");
     const fatal = extracted.length === 1 && extracted[0]?.message && !extracted[0].path;
     if (fatal && extracted[0]?.message) throw new Error(extracted[0].message);
     const keys = entryClientKeys(row.client_file_key, extracted.map((entry) => entry.name), row.plan?.entries ?? []);
+    await prepareSubmissionTree(row.public_id);
     const containers = await containerMap(Number(row.submission_id));
-    const token = config ? await requestAccessToken(config, fetchImpl) : null;
-    const rootFolder = token ? (containers.root ?? (await findSubmissionFolder(token, row.public_id, fetchImpl))) : null;
+    const rootFolder = containers.root;
     let failed = extracted.length === 0;
     for (const [index, entry] of extracted.entries()) {
       const assigned = keys[index];
@@ -346,29 +331,15 @@ export async function extractStoredArchive(
       }
       const bytes = (await stat(entry.path)).size;
       const kind = entry.kind === "document" ? "document" : "video";
-      if (!token) {
-        const session = await reserveUpload({
-          submissionId: row.public_id,
-          clientFileKey: assigned.clientFileKey,
-          name: entry.name,
-          relativePath: entry.name,
-          category: kind,
-          size: bytes,
-          mimeType: mimeTypeFor(entry.name),
-          maxSubmissionBytes: limits.maxSubmissionBytes,
-        });
-        if (!session.driveFileId) await recordChunk(session.id, bytes, `local-${session.id}`, await hashFile(entry.path));
-      } else {
-        const folder = (kind === "document" ? containers.documents : containers.videos) ?? rootFolder;
-        if (!folder) throw new Error("The submission folder is missing.");
-        await storeNamedFile(token, folder, entry.name, entry.path, mimeTypeFor(entry.name), fetchImpl, {
-          submissionId: row.public_id,
-          clientFileKey: assigned.clientFileKey,
-          category: kind,
-          size: bytes,
-          limits,
-        });
-      }
+      const folder = (kind === "document" ? containers.documents : containers.videos) ?? rootFolder;
+      if (!folder) throw new Error("The submission folder is missing.");
+      await storeNamedFile(folder, entry.name, entry.path, mimeTypeFor(entry.name), {
+        submissionId: row.public_id,
+        clientFileKey: assigned.clientFileKey,
+        category: kind,
+        size: bytes,
+        limits,
+      });
       await rememberArchiveEntry(row.public_id, row.client_file_key, assigned.clientFileKey, entry.name, kind);
       const storedEntry = await getPool().query(
         `SELECT 1
@@ -433,8 +404,8 @@ async function hashFile(filePath: string) {
 
 function fileError(error: unknown, name: string) {
   if (typeof error === "object" && error && "code" in error && typeof error.code === "string" && /^[0-9A-Z]{5}$/.test(error.code)) {
-    return `Drive did not store ${name}.`;
+    return `Storage did not store ${name}.`;
   }
   if (error instanceof Error && error.message) return error.message;
-  return `Drive did not store ${name}.`;
+  return `Storage did not store ${name}.`;
 }

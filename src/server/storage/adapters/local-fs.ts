@@ -1,5 +1,7 @@
+import { createReadStream } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import type { ChunkResult, ContainerRef, ObjectInfo, ObjectRef, StorageProvider } from "@/server/storage/provider";
 
 type SessionFile = {
@@ -116,16 +118,12 @@ export class LocalFsStorage implements StorageProvider {
   }
 
   async openRead(ref: ObjectRef, range?: { start: number; end: number }) {
-    const bytes = await readFile(path.join(this.root, ref.id));
+    const filePath = path.join(this.root, ref.id);
+    const info = await stat(filePath);
     const start = range?.start ?? 0;
-    const end = range?.end ?? bytes.byteLength - 1;
-    const slice = bytes.subarray(start, end + 1);
-    return new ReadableStream({
-      start(controller) {
-        controller.enqueue(new Uint8Array(slice));
-        controller.close();
-      },
-    });
+    const end = range?.end ?? Math.max(info.size - 1, 0);
+    const stream = createReadStream(filePath, { start, end });
+    return Readable.toWeb(stream) as ReadableStream<Uint8Array>;
   }
 
   async getDownloadAccess() {

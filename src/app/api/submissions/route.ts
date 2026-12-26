@@ -3,14 +3,16 @@ import { z } from "zod";
 import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { notesSchema } from "@/lib/notes";
 import { readUploadLimits } from "@/lib/limits";
-import { readGoogleConfig, connectionCheck, type SubmitResponse } from "@/server/google/config";
-import { SubmissionNotSaved } from "@/server/google/errors";
+import { isSavedSubmission, storageConnectionCheck, type SubmitResponse } from "@/server/submit-response";
+import { SubmissionNotSaved } from "@/server/errors";
+import { storageReady, STORAGE_NOT_CONFIGURED } from "@/server/storage/config";
+import { prepareSubmissionTree } from "@/server/storage/tree";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { captchaAllows } from "@/server/security/captcha";
 import { productionIntakeBlock } from "@/server/services/consent";
-import { createResearchSubmission, finalizePortalSubmission, prepareDriveTree } from "@/server/services/submissions";
+import { createResearchSubmission, finalizePortalSubmission } from "@/server/services/submissions";
 import { replaceSubmissionContributors, updateDocumentMetadata, updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
 import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
 import { uploadOneFile } from "@/server/submissions";
@@ -47,7 +49,10 @@ async function handleJson(request: Request) {
   }
   const intent = typeof body.intent === "string" ? body.intent : "check";
   if (intent === "check") {
-    const result = connectionCheck();
+    if (!storageReady()) {
+      return NextResponse.json({ ok: false, saved: false, connected: false, message: STORAGE_NOT_CONFIGURED }, { status: 503 });
+    }
+    const result = storageConnectionCheck();
     return NextResponse.json(result.body, { status: result.status });
   }
   if (intent === "create" && (body.consentAccepted !== true || typeof body.consentBodySha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.consentBodySha256))) {
@@ -57,10 +62,8 @@ async function handleJson(request: Request) {
     const intakeBlock = await productionIntakeBlock();
     if (intakeBlock) return NextResponse.json(failure(intakeBlock), { status: 400 });
   }
-  const config = readGoogleConfig();
-  if (!config && !driveSkipped()) {
-    const blocked = connectionCheck();
-    return NextResponse.json(blocked.body, { status: blocked.status });
+  if (!storageReady()) {
+    return NextResponse.json(failure(STORAGE_NOT_CONFIGURED), { status: 503 });
   }
   const record = recordSchema.safeParse(body.record);
   if (!record.success && intent !== "metadata") {
@@ -91,7 +94,7 @@ async function handleJson(request: Request) {
         consentAccepted: true,
         consentBodySha256,
       });
-      if (config) await prepareDriveTree(config, created.submissionId);
+      await prepareSubmissionTree(created.submissionId);
       const response: SubmitResponse = {
         ok: true,
         saved: false,
@@ -175,7 +178,6 @@ async function handleJson(request: Request) {
       if (intent === "metadata") return NextResponse.json({ ok: true, saved: false, connected: true, submissionId });
       const failedCount = typeof body.failedCount === "number" && body.failedCount > 0 ? Math.floor(body.failedCount) : 0;
       const saved = await finalizePortalSubmission({
-        config,
         submissionId,
         uploadToken,
         failedCount,
@@ -208,13 +210,11 @@ async function handleJson(request: Request) {
 }
 
 async function handleUpload(request: Request) {
-  const config = readGoogleConfig();
-  if (!config && !driveSkipped()) {
-    const blocked = connectionCheck();
-    return NextResponse.json(blocked.body, { status: blocked.status });
+  if (!storageReady()) {
+    return NextResponse.json(failure(STORAGE_NOT_CONFIGURED), { status: 503 });
   }
   try {
-    const uploaded = await uploadOneFile({ config, request, limits: readUploadLimits() });
+    const uploaded = await uploadOneFile({ request, limits: readUploadLimits() });
     const response: SubmitResponse = uploaded.ok
       ? { ok: true, saved: false, connected: true, submissionId: uploaded.submissionId, files: uploaded.files }
       : {
@@ -230,10 +230,6 @@ async function handleUpload(request: Request) {
     const message = error instanceof SubmissionNotSaved ? error.message : "The file was not uploaded.";
     return NextResponse.json(failure(message), { status: 502 });
   }
-}
-
-function driveSkipped() {
-  return process.env.PETLENS_SKIP_DRIVE === "1" && process.env.PETLENS_ENV !== "production";
 }
 
 function emptyRecord() {

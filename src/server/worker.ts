@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { assertProductionRuntime, missingGoogleEnv } from "@/server/env";
+import { assertProductionRuntime } from "@/server/env";
+import { missingStorageEnv } from "@/server/storage/config";
 import { loadLocalEnv } from "@/server/env-file";
 import { getPool } from "@/server/db/pool";
 import { log } from "@/server/log";
@@ -8,7 +9,7 @@ import { workerLoop } from "@/server/jobs/handlers";
 async function main() {
   loadLocalEnv();
   assertProductionRuntime();
-  log("info", "worker.google", { missing: missingGoogleEnv() });
+  log("info", "worker.storage", { missing: missingStorageEnv() });
   startHealthServer();
   const controller = new AbortController();
   const stop = () => controller.abort();

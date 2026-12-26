@@ -2,7 +2,7 @@ import { getPool } from "@/server/db/pool";
 
 export async function submissionPublicIdForJob(kind: string, payload: Record<string, unknown>) {
   if (typeof payload.submissionId === "string" && payload.submissionId) return payload.submissionId;
-  if (kind === "drive.organize" || kind === "video.probe") {
+  if (kind === "drive.organize" || kind === "storage.organize" || kind === "video.probe" || kind === "video.analyze") {
     const videoId = Number(payload.videoId);
     if (!Number.isInteger(videoId)) return null;
     const row = await getPool().query<{ public_id: string }>(

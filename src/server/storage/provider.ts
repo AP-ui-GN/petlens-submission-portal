@@ -25,6 +25,7 @@ export type ChunkResult = {
   status: "more" | "complete";
   nextOffset: number;
   object?: ObjectInfo;
+  providerState?: string;
 };
 
 export interface StorageProvider {

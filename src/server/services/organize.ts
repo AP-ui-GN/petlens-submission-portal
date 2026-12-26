@@ -1,17 +1,14 @@
-import { readGoogleConfig } from "@/server/google/config";
 import { getPool } from "@/server/db/pool";
-import { GoogleDriveStorage } from "@/server/storage/adapters/google-drive";
-import { reviewDestinationFolder } from "@/server/storage/drive-folders";
-import { requestAccessToken } from "@/server/google/auth";
 
-/** Moves an approved or rejected video into the existing dataset folder. Does not create those folders. */
-export async function organizeReviewedVideo(videoId: number, fetchImpl: typeof fetch = fetch) {
+/** Records the review destination in the database. Files stay in their submission prefix. */
+export async function organizeReviewedVideo(videoId: number, _fetchImpl?: typeof fetch) {
   const video = await getPool().query<{
     review_status: string;
     organization_status: string;
     provider_object_id: string | null;
+    submission_id: string;
   }>(
-    `SELECT v.review_status, v.organization_status, so.provider_object_id
+    `SELECT v.review_status, v.organization_status, so.provider_object_id, v.submission_id::text
      FROM videos v
      LEFT JOIN storage_objects so ON so.id = v.storage_object_id
      WHERE v.id = $1`,
@@ -21,19 +18,9 @@ export async function organizeReviewedVideo(videoId: number, fetchImpl: typeof f
   if (!row) throw new Error("The video does not exist.");
   if (row.organization_status === "organized") return { organized: true, already: true };
   if (row.review_status !== "approved" && row.review_status !== "rejected") return { organized: false, already: false };
-  if (!row.provider_object_id) throw new Error("The video has no stored Drive file.");
-  const config = readGoogleConfig();
-  if (!config) throw new Error("Google Drive is not connected.");
-  const decision = row.review_status === "approved" ? "approved" : "rejected";
-  try {
-    const token = await requestAccessToken(config, fetchImpl);
-    const folderId = await reviewDestinationFolder(token, decision, fetchImpl);
-    const storage = new GoogleDriveStorage(config, fetchImpl);
-    await storage.move({ provider: "gdrive", id: row.provider_object_id }, { provider: "gdrive", id: folderId });
-    await getPool().query("UPDATE videos SET organization_status = 'organized', updated_at = now() WHERE id = $1", [videoId]);
-    return { organized: true, already: false };
-  } catch (error) {
-    await getPool().query("UPDATE videos SET organization_status = 'failed', updated_at = now() WHERE id = $1", [videoId]);
-    throw error;
-  }
+  if (!row.provider_object_id) throw new Error("The video has no stored file.");
+  const collection = row.review_status === "approved" ? "approved" : "rejected";
+  await getPool().query("UPDATE submissions SET collection_code = $2, updated_at = now() WHERE id = $1", [row.submission_id, collection]);
+  await getPool().query("UPDATE videos SET organization_status = 'organized', updated_at = now() WHERE id = $1", [videoId]);
+  return { organized: true, already: false };
 }

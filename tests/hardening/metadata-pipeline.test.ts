@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getPool } from "../../src/server/db/pool";
-import { syncInventoryTabs } from "../../src/server/google/sheets-mirror";
 import { submissionDetail } from "../../src/server/services/admin-queries";
 import { listVideos, videosToCsv } from "../../src/server/services/exports";
 import { applyDogPlan, replaceSubmissionContributors, updateVideoMetadata } from "../../src/server/services/identity";
@@ -111,37 +110,5 @@ describe("research metadata pipeline", () => {
     const ownerExport = await listVideos({ submission: created.submissionId }, true);
     const ownerCsv = videosToCsv(ownerExport.data as Array<Record<string, unknown>>, true);
     assert.equal(ownerCsv.includes("TEST DATA PI"), true);
-
-    const puts: string[] = [];
-    const fetchImpl: typeof fetch = async (input, init) => {
-      const url = decodeURIComponent(String(input));
-      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
-      if (url.includes("fields=sheets.properties")) {
-        return Response.json({
-          sheets: ["SUBMISSIONS", "VIDEO INVENTORY", "DOCUMENT INVENTORY", "DOG INVENTORY", "DOG ENTRIES", "ARCHIVE INVENTORY", "OWNER DATA", "DOG DATA", "CONSENT", "BATCH SUBMISSIONS"].map((title) => ({
-            properties: { title },
-          })),
-        });
-      }
-      if (init?.method === "PUT") {
-        puts.push(String(init.body));
-        return Response.json({});
-      }
-      if (url.includes("/values/") || url.includes(":batchUpdate") || url.includes(":clear")) return Response.json({ values: [] });
-      throw new Error(url);
-    };
-    await syncInventoryTabs({ clientId: "c", clientSecret: "s", refreshToken: "r", sheetId: "sheet-pipeline" }, fetchImpl, created.submissionId);
-    const bodies = puts.map((body) => JSON.parse(body) as { values?: string[][] });
-    const videos = bodies.find((body) => body.values?.[0]?.includes("Recording device"));
-    const videoRow = videos?.values?.find((item) => item[1] === created.submissionId);
-    assert.equal(videoRow?.[10], "rear");
-    assert.equal(videoRow?.[12], "run");
-    assert.equal(videoRow?.[34], "unknown");
-    assert.equal(videoRow?.[36], "not_provided");
-    const submissions = bodies.find((body) => body.values?.[0]?.includes("Additional researchers"));
-    assert.equal(submissions?.values?.some((item) => item[0] === created.submissionId && item[12]?.includes("TEST DATA PI")), true);
-    const dogs = bodies.find((body) => body.values?.[0]?.includes("Notes"));
-    assert.equal(dogs?.values?.some((item) => item[11] === "White chest mark"), true);
   });
 });

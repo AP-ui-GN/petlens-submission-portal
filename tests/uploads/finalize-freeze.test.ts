@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getPool } from "../../src/server/db/pool";
-import { syncInventoryTabs } from "../../src/server/google/sheets-mirror";
 import { updateVideoMetadata } from "../../src/server/services/identity";
 import { FINALIZED_MUTATION_MESSAGE, finalizePortalSubmission } from "../../src/server/services/submissions";
 import { recordChunk, reserveUpload } from "../../src/server/uploads/sessions";
@@ -150,20 +149,7 @@ describe("finalized submission freeze", () => {
       mimeType: "video/mp4",
       maxSubmissionBytes: 1000,
     }));
-    const puts: string[] = [];
-    const fetchImpl: typeof fetch = async (input, init) => {
-      const url = String(input);
-      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
-      if (url.includes("fields=sheets.properties")) return Response.json({ sheets: [{ properties: { title: "SUBMISSIONS" } }] });
-      if (init?.method === "PUT") {
-        puts.push(String(init.body));
-        return Response.json({});
-      }
-      if (url.includes(":batchUpdate") || url.includes(":clear") || url.includes("/values/")) return Response.json({ values: [] });
-      throw new Error(url);
-    };
-    await syncInventoryTabs({ clientId: "c", clientSecret: "s", refreshToken: "r", sheetId: "sheet-freeze" }, fetchImpl, created.submissionId);
-    assert.equal(puts.some((body) => body.includes(created.submissionId)), true);
+    const stored = await getPool().query<{ intake_status: string }>("SELECT intake_status FROM submissions WHERE public_id = $1", [created.submissionId]);
+    assert.equal(stored.rows[0]?.intake_status, "finalized");
   });
 });

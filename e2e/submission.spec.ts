@@ -3,7 +3,7 @@ import { pdfFile, videoBatch, zipFile } from "./files";
 
 test("submits videos, a pdf, and a zip, then keeps the same submission after refresh", async ({ page }) => {
   const email = `browser-${Date.now()}@northbank.edu`;
-  await page.goto("/");
+  await page.goto("/researcher");
   await expect(page.getByRole("heading", { name: "Research Data Submission" })).toBeVisible();
   await page.locator("#fullName").fill("Ruth Chen");
   await page.locator("#email").fill(email);
@@ -18,7 +18,7 @@ test("submits videos, a pdf, and a zip, then keeps the same submission after ref
   await expect(page.getByText("Submission ID")).toBeVisible({ timeout: 120_000 });
   await expect(page.getByText("Videos received").locator("xpath=..").getByText("3", { exact: true })).toBeVisible();
   await expect(page.getByText("has not been reviewed, approved, or added to the research dataset")).toBeVisible();
-  await expect(page.getByText("Not stored in Google Drive")).toBeVisible();
+  await expect(page.getByText("Stored by PetLens")).toBeVisible();
   await expect(page.getByText("Northbank University")).toBeVisible();
   const submissionId = (await page.getByText(/^PL-\d{4}-/).textContent())?.trim() ?? "";
   expect(submissionId.startsWith("PL-")).toBe(true);

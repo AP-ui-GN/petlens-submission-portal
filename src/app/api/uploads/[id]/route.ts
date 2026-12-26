@@ -1,16 +1,15 @@
 import { NextResponse } from "next/server";
 import { magicByteProblem } from "@/lib/magic";
-import { readGoogleConfig } from "@/server/google/config";
-import { parseContentRange } from "@/server/google/ranges";
-import { GoogleDriveStorage } from "@/server/storage/adapters/google-drive";
+import { parseContentRange } from "@/lib/content-range";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
 import { configuredLimit, enforceRateLimit } from "@/server/rate-limit";
-import { getPool } from "@/server/db/pool";
 import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
-import { SubmissionNotSaved } from "@/server/google/errors";
-import { getUpload, markUploadFailed, publicUpload, recordChunk } from "@/server/uploads/sessions";
-import { acceptDurableChunk, hashStaged, pushStagedBytes } from "@/server/uploads/staging";
+import { SubmissionNotSaved } from "@/server/errors";
+import { getPool } from "@/server/db/pool";
+import { getUpload, markUploadFailed, publicUpload } from "@/server/uploads/sessions";
+import { acceptDurableChunk, pushStagedBytes } from "@/server/uploads/staging";
+import { currentStorage } from "@/server/storage/runtime";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -71,23 +70,18 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     const message = error instanceof Error ? error.message : "The upload chunk was not stored.";
     return NextResponse.json({ ok: false, message, uploadedBytes: session.uploadedBytes }, { status: 409 });
   }
-  const config = readGoogleConfig();
-  if (!config) {
-    if (process.env.PETLENS_SKIP_DRIVE === "1" && process.env.PETLENS_ENV !== "production" && stagedBytes >= session.size) {
-      const sha = await hashStaged(session.id);
-      await recordChunk(session.id, stagedBytes, `local-${session.id}`, sha ?? undefined);
-    }
+  if (stagedBytes < session.size) {
     const updated = await getUpload(session.id);
     return NextResponse.json({ ok: true, staged: true, ...publicUpload(updated ?? session) });
   }
   try {
     const container = await containerFor(session.internalSubmissionId, session.category);
     if (!container) throw new Error("The submission folder is missing.");
-    await pushStagedBytes({ sessionId: session.id, provider: new GoogleDriveStorage(config, fetch), containerId: container });
+    await pushStagedBytes({ sessionId: session.id, provider: currentStorage(), containerId: container });
     const updated = await getUpload(session.id);
     return NextResponse.json({ ok: true, ...publicUpload(updated ?? session) });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Drive did not accept the upload chunk.";
+    const message = error instanceof Error ? error.message : "Storage did not accept the upload.";
     return NextResponse.json({ ok: false, staged: true, message, uploadedBytes: stagedBytes }, { status: 502 });
   }
 }

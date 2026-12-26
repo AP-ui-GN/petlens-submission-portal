@@ -13,12 +13,12 @@ export async function POST(request: Request) {
   }
   const contentType = request.headers.get("content-type") ?? "";
   const form = contentType.includes("application/json") ? null : await request.formData().catch(() => null);
-  const json = form ? null : ((await request.json().catch(() => null)) as { email?: string; idToken?: string } | null);
+  const json = form ? null : ((await request.json().catch(() => null)) as { email?: string; password?: string } | null);
   const email = String(form?.get("email") ?? json?.email ?? "").trim();
-  const idToken = String(form?.get("idToken") ?? json?.idToken ?? "").trim();
+  const password = String(form?.get("password") ?? json?.password ?? "");
   if (!email) return NextResponse.json({ ok: false, message: "Sign-in is incomplete." }, { status: 400 });
   try {
-    const session = await loginAdmin({ email, idToken: idToken || undefined, userAgent: request.headers.get("user-agent") ?? undefined });
+    const session = await loginAdmin({ email, password, userAgent: request.headers.get("user-agent") ?? undefined });
     if (form) {
       const response = redirectTo(request, "/admin");
       for (const cookie of sessionCookie(session.sessionId, session.csrf)) response.headers.append("set-cookie", cookie);

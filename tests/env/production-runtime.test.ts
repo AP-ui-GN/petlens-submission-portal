@@ -7,14 +7,10 @@ const complete = {
   DATABASE_URL: "postgres://petlens_app:secret@127.0.0.1:5432/petlens",
   DATABASE_MIGRATE_URL: "postgres://petlens_migrator:secret@127.0.0.1:5432/petlens",
   PETLENS_DATA_KEY: "a".repeat(64),
-  GOOGLE_OAUTH_CLIENT_ID: "client",
-  GOOGLE_OAUTH_CLIENT_SECRET: "secret",
-  GOOGLE_OAUTH_REFRESH_TOKEN: "refresh",
-  GOOGLE_SHEET_ID: "sheet",
-  GOOGLE_DATASET_ROOT_FOLDER_ID: "root",
-  GOOGLE_INCOMING_FOLDER_ID: "incoming",
-  GOOGLE_APPROVED_FOLDER_ID: "approved",
-  GOOGLE_REJECTED_FOLDER_ID: "rejected",
+  PETLENS_R2_ACCOUNT_ID: "account",
+  PETLENS_R2_ACCESS_KEY_ID: "access",
+  PETLENS_R2_SECRET_ACCESS_KEY: "secret",
+  PETLENS_R2_BUCKET: "petlens",
 } as unknown as NodeJS.ProcessEnv;
 
 describe("production runtime configuration", () => {
@@ -26,7 +22,7 @@ describe("production runtime configuration", () => {
     const missing = validateRuntimeEnv({ PETLENS_ENV: "production" } as unknown as NodeJS.ProcessEnv);
     assert.equal(missing.ok, false);
     assert.equal(missing.missing.includes("DATABASE_URL"), true);
-    assert.equal(missing.missing.includes("GOOGLE_OAUTH_REFRESH_TOKEN"), true);
+    assert.equal(missing.missing.includes("PETLENS_R2_BUCKET"), true);
     const bypass = validateRuntimeEnv({ ...complete, PETLENS_SKIP_DRIVE: "1" });
     assert.equal(bypass.ok, false);
     assert.deepEqual(bypass.forbidden, ["PETLENS_SKIP_DRIVE"]);

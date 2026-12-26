@@ -45,7 +45,7 @@ export async function claimJobs(limit = 1, leaseOwner = newLeaseOwner()) {
        WHERE status = 'queued' AND run_after <= now()
        ORDER BY CASE kind
          WHEN 'archive.extract' THEN 0
-         WHEN 'sheets.sync' THEN 1
+         WHEN 'video.analyze' THEN 3
          ELSE 2
        END, id
        FOR UPDATE SKIP LOCKED

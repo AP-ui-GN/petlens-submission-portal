@@ -76,7 +76,7 @@ describe("hardening concurrency and security", () => {
     );
     assert.equal(status.rows[0]?.intake_status, "finalized");
     const jobs = await getPool().query<{ count: number }>("SELECT COUNT(*)::int AS count FROM jobs WHERE kind = 'sheets.sync'");
-    assert.equal((jobs.rows[0]?.count ?? 0) >= 1, true);
+    assert.equal(jobs.rows[0]?.count ?? 0, 0);
     const audits = await getPool().query<{ count: number }>(
       "SELECT COUNT(*)::int AS count FROM audit_events WHERE action = 'submission.finalize'",
     );

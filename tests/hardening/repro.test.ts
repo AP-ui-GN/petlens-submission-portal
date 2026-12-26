@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getPool } from "../../src/server/db/pool";
-import { syncInventoryTabs } from "../../src/server/google/sheets-mirror";
-import { uploadDriveRange } from "../../src/server/google/ranges";
 import { applyDogPlan } from "../../src/server/services/identity";
 import { authorizeSubmission, createResearchSubmission, finalizePortalSubmission } from "../../src/server/services/submissions";
 import { recordChunk, reserveUpload } from "../../src/server/uploads/sessions";
@@ -68,31 +66,11 @@ describe("hardening reproductions", () => {
       record: { ...record, email: "same.person@northbank.edu", fullName: "Ruth Chen-Alvarez" },
     });
 
-    const puts: string[] = [];
-    const fetchImpl: typeof fetch = async (input, init) => {
-      const url = decodeURIComponent(String(input));
-      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
-      if (url.includes("fields=sheets.properties")) {
-        return Response.json({
-          sheets: ["SUBMISSIONS", "OWNER DATA", "VIDEO INVENTORY", "DOCUMENT INVENTORY", "DOG INVENTORY", "DOG ENTRIES", "ARCHIVE INVENTORY", "DOG DATA", "CONSENT", "BATCH SUBMISSIONS"].map((title) => ({
-            properties: { title },
-          })),
-        });
-      }
-      if (init?.method === "PUT") {
-        puts.push(String(init.body));
-        return Response.json({});
-      }
-      if (url.includes("/values/")) return Response.json({ values: [] });
-      if (url.includes(":batchUpdate") || url.includes(":clear")) return Response.json({});
-      throw new Error(url);
-    };
-    await syncInventoryTabs({ clientId: "c", clientSecret: "s", refreshToken: "r", sheetId: "sheet-harden" }, fetchImpl, first.submissionId);
-    const bodies = puts.map((body) => JSON.parse(body) as { values: string[][] });
-    const submissions = bodies.find((body) => body.values[0]?.[0] === "ID" && body.values[0]?.[1] === "name");
-    const firstRow = submissions?.values.find((row) => row[0] === first.submissionId);
-    assert.equal(firstRow?.[1], "Ruth Chen");
+    const names = await getPool().query<{ full_name: string }>(
+      `SELECT r.full_name FROM submissions s JOIN researchers r ON r.id = s.researcher_id WHERE s.public_id = $1`,
+      [first.submissionId],
+    );
+    assert.equal(names.rows[0]?.full_name, "Ruth Chen");
   });
 
   it("returns a usable upload token when the same create request is repeated", async () => {
@@ -181,26 +159,14 @@ describe("hardening reproductions", () => {
       record: { ...record, email: "r.chen.harden-pending@northbank.edu" },
     });
     assert.equal(saved.videoCount, 1);
-    const puts: string[] = [];
-    const fetchImpl: typeof fetch = async (input, init) => {
-      const url = decodeURIComponent(String(input));
-      if (url.includes("oauth2.googleapis.com/token")) return Response.json({ access_token: "token" });
-      if (url.includes("drive/v3/about")) return Response.json({ user: { emailAddress: "petlens.app@gmail.com" } });
-      if (url.includes("fields=sheets.properties")) {
-        return Response.json({ sheets: ["SUBMISSIONS", "VIDEO INVENTORY"].map((title) => ({ properties: { title } })) });
-      }
-      if (init?.method === "PUT") {
-        puts.push(String(init.body));
-        return Response.json({});
-      }
-      if (url.includes("/values/") || url.includes(":batchUpdate") || url.includes(":clear")) return Response.json({ values: [] });
-      throw new Error(url);
-    };
-    await syncInventoryTabs({ clientId: "c", clientSecret: "s", refreshToken: "r", sheetId: "sheet-pending" }, fetchImpl, created.submissionId);
-    const bodies = puts.map((body) => JSON.parse(body) as { values?: string[][] });
-    const videos = bodies.find((body) => body.values?.[0]?.[0] === "Video ID");
-    assert.equal(videos?.values?.some((row) => row[3] === "never-stored.mp4"), false);
-    assert.equal(videos?.values?.some((row) => row[3] === "saved.mp4"), true);
+    const stored = await getPool().query<{ original_filename: string }>(
+      `SELECT so.original_filename
+       FROM videos v JOIN storage_objects so ON so.id = v.storage_object_id
+       WHERE v.submission_id = (SELECT id FROM submissions WHERE public_id = $1) AND so.status IN ('stored', 'verified')`,
+      [created.submissionId],
+    );
+    assert.equal(stored.rows.some((row) => row.original_filename === "never-stored.mp4"), false);
+    assert.equal(stored.rows.some((row) => row.original_filename === "saved.mp4"), true);
   });
 
   it("does not merge dogs that only share a label", async () => {
@@ -222,15 +188,4 @@ describe("hardening reproductions", () => {
     assert.notEqual(dogs.rows[0]?.public_id, dogs.rows[1]?.public_id);
   });
 
-  it("retries a Drive chunk after HTTP 429 instead of failing the upload", async () => {
-    let calls = 0;
-    const fetchImpl: typeof fetch = async () => {
-      calls += 1;
-      if (calls === 1) return new Response("slow down", { status: 429 });
-      return Response.json({ id: "drive-after-retry" });
-    };
-    const pushed = await uploadDriveRange("https://upload.example/session", 0, 3, 4, new Uint8Array([1, 2, 3, 4]), fetchImpl);
-    assert.equal(pushed.fileId, "drive-after-retry");
-    assert.equal(calls, 2);
-  });
 });

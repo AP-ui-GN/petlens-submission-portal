@@ -96,7 +96,7 @@ describe("submission foundation", () => {
     });
     assert.equal(finalized.alreadyFinalized, false);
     assert.equal(again.alreadyFinalized, true);
-    assert.equal(again.syncPending, true);
+    assert.equal(again.syncPending, false);
   });
 
   it("does not reuse a dog id after a rolled-back insert", async () => {

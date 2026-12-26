@@ -30,7 +30,7 @@ export default async function AdminPage({
       <main className="mx-auto max-w-xl px-6 py-16">
         <h1 className="text-2xl font-semibold text-navy">PetLens review</h1>
         <p className="mt-3 text-sm leading-6 text-muted">
-          Sign in with a Google account that is on the PetLens allowlist. This page does not approve submissions by itself.
+          Sign in with a PetLens administrator account. This page does not approve submissions by itself.
         </p>
         <form className="mt-6 space-y-3" method="post" action="/api/admin/session">
           <label className="block text-sm text-navy">
@@ -39,8 +39,8 @@ export default async function AdminPage({
           </label>
           {dev ? null : (
             <label className="block text-sm text-navy">
-              Google ID token
-              <input className="mt-1 w-full border border-line px-3 py-2" name="idToken" required />
+              Password
+              <input className="mt-1 w-full border border-line px-3 py-2" name="password" type="password" required />
             </label>
           )}
           <button className="border border-navy bg-navy px-4 py-2 text-sm font-semibold text-white" type="submit">
@@ -67,6 +67,13 @@ export default async function AdminPage({
         <div>
           <h1 className="text-2xl font-semibold text-navy">Submissions</h1>
           <p className="mt-2 text-sm text-muted">Role {admin.role}. Approval stays a manual decision.</p>
+          <p className="mt-2 text-sm">
+            <a className="text-teal underline" href="/admin/ai">AI review</a>
+            {" · "}
+            <a className="text-teal underline" href="/admin/storage">Storage</a>
+            {" · "}
+            <a className="text-teal underline" href="/data-center">Data Center</a>
+          </p>
         </div>
         <form method="post" action="/api/admin/session/logout">
           <input type="hidden" name="csrf" value={csrf} />

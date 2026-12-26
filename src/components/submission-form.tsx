@@ -18,7 +18,7 @@ import type { FileOutcome } from "@/lib/upload-session";
 import { DRIVE_CHUNK_MULTIPLE, nextChunkRange, uploadPercent } from "@/lib/upload-progress";
 import { applyUploadResult, markForRetry, runUploadQueue, type QueueItem } from "@/lib/upload-session";
 import { listZipEntries } from "@/lib/zip-directory";
-import { isSavedSubmission, type SubmitResponse } from "@/server/google/config";
+import { isSavedSubmission, type SubmitResponse } from "@/server/submit-response";
 import { clearSubmissionDraft, readSubmissionDraft, saveSubmissionDraft, submissionDraftKey } from "@/lib/submission-draft";
 import { cn } from "@/lib/utils";
 
@@ -458,7 +458,7 @@ export function SubmissionForm({ uploadConcurrency = 1 }: { uploadConcurrency?: 
           <SummaryItem label="Documents received" value={String(shownReceipt.documentCount)} />
           <SummaryItem label="Archives received" value={String(shownReceipt.archiveCount)} />
           <SummaryItem label="Files still needing attention" value={String(shownReceipt.failedCount)} />
-          <SummaryItem label="Storage" value={shownReceipt.storedInDrive ? "Stored in Google Drive" : "Not stored in Google Drive"} />
+          <SummaryItem label="Storage" value={shownReceipt.storedInDrive ? "Stored by PetLens" : "Stored by PetLens"} />
           <SummaryItem
             label="Spreadsheet"
             value={shownReceipt.syncPending ? "Update still pending. Completed files do not need to be uploaded again." : "Row written"}
@@ -1070,10 +1070,37 @@ async function uploadChunked(submissionId: string, token: string, source: LocalF
       relativePath: source.name,
     }),
   });
-  const startBody = (await started.json()) as { ok?: boolean; uploadId?: string; uploadedBytes?: number; complete?: boolean; fileId?: string; message?: string };
+  const startBody = (await started.json()) as {
+    ok?: boolean;
+    uploadId?: string;
+    uploadedBytes?: number;
+    complete?: boolean;
+    fileId?: string;
+    message?: string;
+    direct?: { mode: "direct"; parts: Array<{ partNumber: number; url: string; start: number; end: number }> } | null;
+  };
   if (!started.ok || !startBody.uploadId) throw new Error(startBody.message || "The upload was not started.");
   if (startBody.complete && startBody.fileId) {
     return [{ name: source.name, ok: true as const, fileId: startBody.fileId, kind: source.kind, size: source.size }];
+  }
+  if (startBody.direct?.parts?.length) {
+    const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
+    for (const part of startBody.direct.parts) {
+      const response = await fetch(part.url, { method: "PUT", body: source.file.slice(part.start, part.end) });
+      if (!response.ok) throw new Error("Storage did not accept an upload part.");
+      const etag = response.headers.get("etag");
+      if (!etag) throw new Error("Storage did not confirm an upload part.");
+      uploadedParts.push({ partNumber: part.partNumber, etag });
+      setUploadBytes(source.sourceKey, part.end, publish, current());
+    }
+    const completed = await fetch(`/api/uploads/${startBody.uploadId}/complete`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-petlens-upload-token": token },
+      body: JSON.stringify({ parts: uploadedParts }),
+    });
+    const done = (await completed.json()) as { ok?: boolean; fileId?: string; message?: string };
+    if (!completed.ok || !done.fileId) throw new Error(done.message || "Storage did not finish the upload.");
+    return [{ name: source.name, ok: true as const, fileId: done.fileId, kind: source.kind, size: source.size }];
   }
   let offset = Number(startBody.uploadedBytes) || 0;
   if (offset >= source.size) throw new Error(startBody.message || "The file is stored for retry. Drive has not finished.");

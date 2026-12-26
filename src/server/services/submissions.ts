@@ -2,12 +2,10 @@ import type { PoolClient } from "pg";
 import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { getPool } from "@/server/db/pool";
 import { withTransaction } from "@/server/db/tx";
-import type { GoogleConfig } from "@/server/google/config";
-import { assertPetLensAccount, requestAccessToken } from "@/server/google/auth";
-import { SubmissionNotSaved } from "@/server/google/errors";
-import { ensureSubmissionTree, findSubmissionFolder } from "@/server/storage/adapters/google-drive";
+import { SubmissionNotSaved } from "@/server/errors";
 import { currentConsentVersion, productionIntakeBlock } from "@/server/services/consent";
-import { enqueueSheetSync, markSubmissionSyncPending, recordUnprovidedPermissions } from "@/server/google/sync-queue";
+import { recordUnprovidedPermissions } from "@/server/services/permissions-record";
+import { prepareSubmissionTree } from "@/server/storage/tree";
 import { applyDogPlan, type DogPlan } from "@/server/services/identity";
 import { hashToken, newSecretToken, tokenMatches } from "@/server/security/token";
 
@@ -212,35 +210,19 @@ export async function rememberContainers(
   for (const [kind, providerId, displayPath] of kinds) {
     await getPool().query(
       `INSERT INTO storage_containers (submission_id, kind, provider, provider_container_id, display_path)
-       VALUES ($1, $2, 'gdrive', $3, $4)
+       VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (submission_id, kind) DO UPDATE SET provider_container_id = EXCLUDED.provider_container_id`,
-      [id, kind, providerId, displayPath],
+      [id, kind, "local", providerId, displayPath],
     );
   }
 }
 
-export async function prepareDriveTree(config: GoogleConfig, submissionId: string, fetchImpl: typeof fetch = fetch) {
-  const token = await requestAccessToken(config, fetchImpl);
-  await assertPetLensAccount(token, fetchImpl);
-  const existingId = await findSubmissionFolder(token, submissionId, fetchImpl);
-  const owned = await getPool().query<{ provider_container_id: string }>(
-    `SELECT c.provider_container_id
-     FROM storage_containers c
-     JOIN submissions s ON s.id = c.submission_id
-     WHERE s.public_id = $1 AND c.kind = 'root'`,
-    [submissionId],
-  );
-  const ownedId = owned.rows[0]?.provider_container_id ?? "";
-  if (existingId && existingId !== ownedId) {
-    throw new SubmissionNotSaved("A Drive folder with this submission id already exists. Nothing was saved.");
-  }
-  const tree = await ensureSubmissionTree(token, submissionId, fetchImpl);
-  await rememberContainers(submissionId, tree);
-  return tree;
+export async function prepareDriveTree(_config: unknown, submissionId: string, _fetchImpl?: typeof fetch) {
+  return prepareSubmissionTree(submissionId);
 }
 
 export async function finalizePortalSubmission(input: {
-  config: GoogleConfig | null;
+  config?: unknown;
   submissionId: string;
   uploadToken: string;
   failedCount: number;
@@ -292,13 +274,7 @@ export async function finalizePortalSubmission(input: {
     organizationName: input.record.organizationName,
   };
   if (existing.rows[0]?.intake_status === "finalized") {
-    const pending = await getPool().query<{ status: string }>(
-      `SELECT status FROM sheet_sync_state WHERE entity_type = 'submission' AND entity_id = $1 AND tab = 'SUBMISSIONS'`,
-      [access.id],
-    );
-    const syncPending = pending.rows[0]?.status !== "synced";
-    if (syncPending) await enqueueSheetSync(input.submissionId);
-    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending, alreadyFinalized: true, ...receipt };
+    return { submissionId: input.submissionId, partial: existing.rows[0].is_partial, syncPending: false, alreadyFinalized: true, ...receipt };
   }
   const stored = await getPool().query<{ stored: string }>(
     "SELECT COUNT(*)::text AS stored FROM upload_sessions WHERE submission_id = $1 AND status = 'completed'",
@@ -346,15 +322,13 @@ export async function finalizePortalSubmission(input: {
       `UPDATE submissions SET intake_status = 'finalized', is_partial = $2, finalized_at = COALESCE(finalized_at, now()) WHERE id = $1`,
       [access.id, partial || Boolean(incomplete.rowCount)],
     );
-    await markSubmissionSyncPending(access.id, client);
-    await enqueueSheetSync(input.submissionId, client);
     await client.query(
       `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, after)
        VALUES ('researcher', $1, 'submission.finalize', 'submission', $2, $3::jsonb)`,
       [input.submissionId, input.submissionId, JSON.stringify({ partial })],
     );
   });
-  return { submissionId: input.submissionId, partial, syncPending: true, alreadyFinalized: false, ...receipt };
+  return { submissionId: input.submissionId, partial, syncPending: false, alreadyFinalized: false, ...receipt };
 }
 
 async function persistOpenSubmissionRecord(

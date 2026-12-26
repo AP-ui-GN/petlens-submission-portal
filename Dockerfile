@@ -7,11 +7,11 @@ RUN npm run build
 
 FROM node:22-bookworm-slim AS worker
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates python3 python3-pip python3-numpy python3-pil \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci
+COPY package.json package-lock.json requirements-ai.txt ./
+RUN npm ci && pip3 install --break-system-packages -r requirements-ai.txt
 COPY . .
 ENV NODE_ENV=production
 ENV PETLENS_ENV=production

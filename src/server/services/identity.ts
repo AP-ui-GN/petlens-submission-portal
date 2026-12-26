@@ -1,7 +1,6 @@
 import type { PoolClient } from "pg";
 import { getPool } from "@/server/db/pool";
 import { withTransaction } from "@/server/db/tx";
-import { enqueueSheetSyncIfFinalized } from "@/server/google/sync-queue";
 import { isUuid } from "@/lib/ids";
 
 export type FieldStatus = "provided" | "unknown" | "not_provided" | "not_applicable";
@@ -176,7 +175,6 @@ export async function confirmDogLink(entryId: number, candidateDogId: number, ac
        VALUES ('admin', $1, 'dog.link', 'dog_entry', $2, $3::jsonb, $4::jsonb)`,
       [String(actorId), String(entryId), JSON.stringify({ dogId: provisional }), JSON.stringify({ dogId: candidateDogId })],
     );
-    await enqueueSheetSyncIfFinalized(Number(entry.rows[0]?.submission_id), client);
     return { provisionalDogId: Number(provisional), dogId: candidateDogId };
   });
 }
@@ -202,7 +200,6 @@ export async function undoDogLink(entryId: number, actorId: number) {
        VALUES ('admin', $1, 'dog.unlink', 'dog_entry', $2, $3::jsonb)`,
       [String(actorId), String(entryId), JSON.stringify({ dogId: previous })],
     );
-    if (entry.rows[0]?.submission_id) await enqueueSheetSyncIfFinalized(Number(entry.rows[0].submission_id), client);
   });
 }
 
@@ -260,7 +257,6 @@ export async function softDeleteRecord(input: { kind: "video" | "document"; publ
        VALUES ('admin', $1, $2, $3, $4, $5::jsonb)`,
       [String(input.adminId), `${input.kind}.soft_delete`, input.kind, input.publicId, JSON.stringify({ deleted: true })],
     );
-    await enqueueSheetSyncIfFinalized(Number(row.rows[0].submission_id), client);
     return { publicId: input.publicId };
   });
 }
