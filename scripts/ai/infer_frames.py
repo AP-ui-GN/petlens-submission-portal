@@ -111,10 +111,10 @@ class DogDetector:
                     "label": "dog",
                     "confidence": round(float(chosen_scores[index]), 4),
                     "box": [
-                        round(max(0, x1) / width, 4),
-                        round(max(0, y1) / height, 4),
-                        round(min(width, x2) / width, 4),
-                        round(min(height, y2) / height, 4),
+                        round(float(max(0, x1)) / width, 4),
+                        round(float(max(0, y1)) / height, 4),
+                        round(float(min(width, x2)) / width, 4),
+                        round(float(min(height, y2)) / height, 4),
                     ],
                 }
             )
@@ -287,8 +287,18 @@ def main() -> int:
         "frames": analyzed,
         "detectorAvailable": detector.session is not None,
     }
-    json.dump(result, sys.stdout)
+    json.dump(json_safe(result), sys.stdout)
     return 0
+
+
+def json_safe(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: json_safe(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [json_safe(item) for item in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
 
 
 if __name__ == "__main__":
