@@ -3,6 +3,7 @@ export type DirectPlan = {
   mode: "direct";
   partSize: number;
   concurrency?: number;
+  putContentType?: string;
   completed?: Array<{ partNumber: number; etag: string }>;
   parts: DirectPart[];
 };
@@ -26,7 +27,8 @@ export async function uploadDirectParts(
     let lastError = "Storage did not accept an upload part.";
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
-        const response = await fetch(part.url, { method: "PUT", body: file.slice(part.start, part.end) });
+        const headers = plan.putContentType ? { "content-type": plan.putContentType } : undefined;
+        const response = await fetch(part.url, { method: "PUT", headers, body: file.slice(part.start, part.end) });
         if (!response.ok) {
           lastError = "Storage did not accept an upload part.";
           continue;

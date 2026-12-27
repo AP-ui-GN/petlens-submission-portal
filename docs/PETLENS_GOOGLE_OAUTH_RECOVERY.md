@@ -1,5 +1,7 @@
 # PetLens Google OAuth recovery
 
+Superseded. PetLens no longer uses Google OAuth at runtime. Do not restore Google credentials for the current application.
+
 The current refresh token is expired or revoked. Google returns `invalid_grant` with `Token has been expired or revoked.` Both `.env.local` and `.env.disposable.local` use that same token. Do not paste the token, the client secret, or the authorization code into chat.
 
 A consent screen left in Testing expires refresh tokens after seven days. Publishing the consent screen is a Google verification decision. Until that decision is made, a new token will expire again.

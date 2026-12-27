@@ -51,6 +51,10 @@ export class S3CompatibleStorage implements StorageProvider {
       endpoint: config.endpoint,
       credentials: { accessKeyId: config.accessKeyId, secretAccessKey: config.secretAccessKey },
       forcePathStyle: true,
+      // Recent AWS SDK defaults add CRC32 checksums that R2 and some S3-compatible stores reject,
+      // including empty-body checksums on presigned PUT URLs.
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
     });
   }
 
@@ -125,6 +129,32 @@ export class S3CompatibleStorage implements StorageProvider {
   async checkConnectivity() {
     await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
     return true;
+  }
+
+  async putBytes(key: string, bytes: Uint8Array, mimeType: string, metadata: Record<string, string> = {}) {
+    await this.client.send(new PutObjectCommand({
+      Bucket: this.bucket,
+      Key: key,
+      Body: bytes,
+      ContentType: mimeType,
+      Metadata: metadata,
+    }));
+  }
+
+  async readBytes(key: string) {
+    const result = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+    if (!result.Body) throw new Error("The stored file could not be read.");
+    return Buffer.from(await result.Body.transformToByteArray());
+  }
+
+  async headMetadata(key: string) {
+    const head = await this.client.send(new HeadObjectCommand({ Bucket: this.bucket, Key: key }));
+    return {
+      size: Number(head.ContentLength ?? 0),
+      mimeType: head.ContentType ?? "",
+      metadata: head.Metadata ?? {},
+      etag: head.ETag ?? "",
+    };
   }
 
   async listUploadedParts(key: string, uploadId: string) {

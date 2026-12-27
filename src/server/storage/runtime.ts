@@ -22,3 +22,8 @@ export function currentStorage(): StorageProvider {
 export function storageProviderName() {
   return readObjectStoreConfig().provider;
 }
+
+export function resetStorageRuntime() {
+  cached = null;
+  cachedKey = "";
+}

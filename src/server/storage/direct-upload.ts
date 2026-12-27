@@ -29,6 +29,7 @@ export async function directUploadPlan(sessionId: string) {
       mode: "direct" as const,
       partSize: session.size,
       concurrency: 1,
+      putContentType: session.mimeType,
       completed: [] as Array<{ partNumber: number; etag: string }>,
       parts: [{ partNumber: 1, url, start: 0, end: session.size }],
     };

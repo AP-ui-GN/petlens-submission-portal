@@ -34,4 +34,21 @@ describe("R2 production storage configuration", () => {
     assert.equal(readMultipartPartSize({ PETLENS_MULTIPART_PART_SIZE_BYTES: "1024" } as unknown as NodeJS.ProcessEnv), 8 * 1024 * 1024);
     assert.equal(readUploadConcurrency({ PETLENS_MAX_CONCURRENT_UPLOADS: "3" } as unknown as NodeJS.ProcessEnv), 3);
   });
+
+  it("does not put SDK checksum query parameters on a presigned PUT URL", async () => {
+    const { S3CompatibleStorage } = await import("../../src/server/storage/adapters/s3");
+    const storage = new S3CompatibleStorage({
+      provider: "r2",
+      endpoint: "https://account.r2.cloudflarestorage.com",
+      region: "auto",
+      bucket: "petlens",
+      accessKeyId: "access",
+      secretAccessKey: "secret",
+      localRoot: "/tmp/petlens-objects",
+    });
+    const url = await storage.presignPut("connectivity-tests/example.txt", "text/plain", 60);
+    assert.match(url, /X-Amz-Signature=/);
+    assert.doesNotMatch(url, /x-amz-checksum-crc32/i);
+    assert.doesNotMatch(url, /x-amz-sdk-checksum-algorithm/i);
+  });
 });

@@ -1,5 +1,7 @@
 # Google Drive integration
 
+Superseded. PetLens no longer uses Google Drive at runtime. Current storage setup is in `docs/PETLENS_R2_SETUP.md`.
+
 Account the code expects: `petlens.app@gmail.com`. The app looks up `Petlens Dataset` and does not create it.
 
 | Destination | Status in code | Live verification in this pass |

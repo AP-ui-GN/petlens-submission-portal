@@ -88,7 +88,7 @@ npx tsx scripts/insert-permission.ts
 
 The script prints code, disposition, and `allowsDatasetAccess`. A second run reports that the code already exists.
 
-Production create (`productionIntakeBlock` in `src/server/services/consent.ts`) runs only when `PETLENS_ENV` is exactly `production`. It refuses a missing or placeholder current consent version, then refuses an empty permission catalog. A video with no code stays `not_provided` and is not granted. These inserts are required before institutional intake, not before the process can boot.
+Consent forms are not a production launch gate at this stage. A video with no permission code stays `not_provided` and is not granted dataset access.
 
 ## 4. Hosting
 

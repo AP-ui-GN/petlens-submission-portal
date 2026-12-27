@@ -1,5 +1,7 @@
 # Google Drive and Sheets setup
 
+Superseded. PetLens no longer uses Google Drive, Google Sheets, or Google sign-in at runtime. Current storage setup is in `docs/PETLENS_R2_SETUP.md`.
+
 Live calls were not made from this branch. The account and spreadsheet already exist and must not be recreated.
 
 Folder resolution and the observed workbook tabs have changed since the steps below were written. The app does not look up `Petlens Dataset` by name. It requires `GOOGLE_DATASET_ROOT_FOLDER_ID`, `GOOGLE_INCOMING_FOLDER_ID`, `GOOGLE_APPROVED_FOLDER_ID`, and `GOOGLE_REJECTED_FOLDER_ID`, and it checks that the last three sit under the root. `OWNER DATA`, `DOG DATA`, and `CONSENT` are updated when their headers match, and `BATCH SUBMISSIONS` is created when it is missing. `RESPONSES` is still never written. Follow `docs/GOOGLE_INTEGRATION_READINESS.md` and `src/server/storage/drive-folders.ts` for the current rules.

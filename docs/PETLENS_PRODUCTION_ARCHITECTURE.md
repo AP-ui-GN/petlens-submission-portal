@@ -123,6 +123,8 @@ Designed but not implemented: SFTP and Azure Blob ingest. Institutional storage 
 - Production requires R2 credentials and must not fall back to local disk.
 - Missing R2 settings block new production uploads.
 - `/api/health/ready` reports storage operational only after a live bucket check succeeds.
+- Administrators can run a write, read, verify, and delete test under `connectivity-tests/`.
+- The worker checks bucket access independently of the web process.
 - Administrators see a storage warning when configuration or connectivity is incomplete.
 
 ## Failure recovery
@@ -137,7 +139,8 @@ Designed but not implemented: SFTP and Azure Blob ingest. Institutional storage 
 ## Genuine weaknesses
 
 - Live R2 connectivity has not been verified in this environment because R2 credentials are not present.
-- The current camera-angle model does not reliably label front and rear views.
-- Production consent wording is still a placeholder, so production researcher intake stays blocked.
-- SFTP and Azure Blob ingest are architectural placeholders only.
+- The current camera-angle model does not reliably label front and rear views. Uncertain results stay in human review.
+- Consent forms are not a production launch gate at this stage. Dataset access still requires authorization.
+- SFTP and Azure Blob ingest are future institutional integrations. The first release uses PetLens-managed R2 storage, ZIP import, and metadata-manifest import.
 - Direct browser uploads require bucket CORS for the PetLens origin and exposed `ETag`.
+- Production hosting, HTTPS, and a domain are not configured.
