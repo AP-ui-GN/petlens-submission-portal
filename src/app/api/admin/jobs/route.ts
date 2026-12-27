@@ -16,13 +16,17 @@ export async function POST(request: Request) {
   }
   const id = Number(form?.get("id") ?? new URL(request.url).searchParams.get("id"));
   if (!Number.isInteger(id) || id <= 0) return NextResponse.json({ ok: false, message: "The job is missing." }, { status: 400 });
+  const submission = String(form?.get("submission") ?? "");
+  const job = await getPool().query<{ kind: string; payload: Record<string, unknown> }>("SELECT kind, payload FROM jobs WHERE id = $1", [id]);
+  const { submissionPublicIdForJob } = await import("@/server/jobs/submission");
+  const owner = job.rows[0] ? await submissionPublicIdForJob(job.rows[0].kind, job.rows[0].payload ?? {}) : null;
+  if (!submission || owner !== submission) return NextResponse.json({ ok: false, message: "That job does not belong to this submission." }, { status: 403 });
   const retried = await requeueFailedJob(id);
   await getPool().query(
     `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, after)
      VALUES ('admin', $1, 'job.retry', 'job', $2, $3::jsonb)`,
     [String(admin.userId), String(id), JSON.stringify({ retried })],
   );
-  const submission = String(form?.get("submission") ?? "");
   if (form) return redirectTo(request, `/admin?submission=${encodeURIComponent(submission)}`);
   return NextResponse.json({ ok: retried });
 }

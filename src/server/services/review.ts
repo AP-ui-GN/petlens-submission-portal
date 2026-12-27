@@ -18,19 +18,16 @@ export async function reviewVideo(input: { videoPublicId: string; decision: "app
       [row.id, input.decision, organize],
     );
     if (organize) {
-      await client.query("INSERT INTO jobs (kind, payload) VALUES ('drive.organize', $1::jsonb)", [JSON.stringify({ videoId: Number(row.id) })]);
+      await client.query("INSERT INTO jobs (kind, payload) VALUES ('storage.organize', $1::jsonb)", [JSON.stringify({ videoId: Number(row.id) })]);
+    }
+    const collection = input.decision === "approved" ? "approved" : input.decision === "rejected" ? "rejected" : null;
+    if (collection) {
+      await client.query("UPDATE submissions SET collection_code = $2, updated_at = now() WHERE id = $1", [row.submission_id, collection]);
     }
     await client.query(
       `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id, before, after)
        VALUES ('admin', $1, 'video.review', 'video', $2, $3::jsonb, $4::jsonb)`,
       [String(input.adminId), input.videoPublicId, JSON.stringify({ reviewStatus: row.review_status }), JSON.stringify({ reviewStatus: input.decision })],
-    );
-    await client.query(
-      `INSERT INTO sheet_sync_state (entity_type, entity_id, tab, desired_version, status)
-       VALUES ('video', $1, 'VIDEO INVENTORY', 1, 'pending')
-       ON CONFLICT (entity_type, entity_id, tab)
-       DO UPDATE SET desired_version = sheet_sync_state.desired_version + 1, status = 'pending'`,
-      [row.id],
     );
     return { videoId: input.videoPublicId, reviewStatus: input.decision };
   });

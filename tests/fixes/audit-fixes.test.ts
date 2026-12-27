@@ -14,7 +14,7 @@ import { createApiToken, revokeApiToken } from "../../src/server/auth/api-tokens
 import { getPool } from "../../src/server/db/pool";
 import { grantAllows, revokeGrant } from "../../src/server/services/access";
 import { signDownload } from "../../src/server/services/exports";
-import { uploadOneFile } from "../../src/server/submissions";
+import { extractStoredArchive, uploadOneFile } from "../../src/server/submissions";
 import { readUploadLimits } from "../../src/lib/limits";
 import { reserveUpload } from "../../src/server/uploads/sessions";
 import { acceptDurableChunk, hashStaged, materializeStaged, pushStagedBytes, stagedByteLength } from "../../src/server/uploads/staging";
@@ -310,7 +310,15 @@ describe("zip identity", () => {
         entries: JSON.stringify(keys),
       }, "pack.zip", sameName),
     });
-    const videos = uploaded.files.filter((file) => file.name === "walk.mp4");
+    assert.equal(uploaded.files.some((file) => file.name === "pack.zip" && file.ok), true);
+    await extractSubmissionArchives(created.submissionId, drive.fetchImpl);
+    const storedVideos = await getPool().query<{ original_filename: string; provider_object_id: string }>(
+      `SELECT so.original_filename, so.provider_object_id
+       FROM videos v JOIN storage_objects so ON so.id = v.storage_object_id
+       JOIN submissions s ON s.id = v.submission_id WHERE s.public_id = $1 ORDER BY v.id`,
+      [created.submissionId],
+    );
+    const videos = storedVideos.rows.map((row) => ({ name: row.original_filename, ok: Boolean(row.provider_object_id), fileId: row.provider_object_id }));
     assert.equal(videos.length, 2);
     assert.equal(videos.every((file) => file.ok), true);
     assert.notEqual(videos[0]?.fileId, videos[1]?.fileId);
@@ -339,7 +347,15 @@ describe("zip identity", () => {
         size: String(nested.byteLength),
       }, "nested.zip", Buffer.from(nested)),
     });
-    const nestedVideos = nestedUpload.files.filter((file) => file.name.endsWith("walk.mp4"));
+    assert.equal(nestedUpload.ok, true);
+    await extractSubmissionArchives(nestedCreated.submissionId, nestedDrive.fetchImpl);
+    const nestedStored = await getPool().query<{ original_filename: string; provider_object_id: string }>(
+      `SELECT so.original_filename, so.provider_object_id
+       FROM videos v JOIN storage_objects so ON so.id = v.storage_object_id
+       JOIN submissions s ON s.id = v.submission_id WHERE s.public_id = $1`,
+      [nestedCreated.submissionId],
+    );
+    const nestedVideos = nestedStored.rows.map((row) => ({ name: row.original_filename, ok: Boolean(row.provider_object_id), fileId: row.provider_object_id }));
     assert.equal(nestedVideos.length, 2);
     assert.equal(nestedVideos.every((file) => file.ok && file.fileId), true);
     assert.notEqual(nestedVideos[0]?.fileId, nestedVideos[1]?.fileId);
@@ -367,9 +383,17 @@ describe("zip identity", () => {
         size: String(partial.byteLength),
       }, "partial.zip", partial),
     });
-    assert.equal(partialUpload.ok, false);
-    assert.equal(partialUpload.files.some((file) => file.ok && file.name === "ok.mp4"), true);
-    assert.equal(partialUpload.files.some((file) => !file.ok && file.name === "../evil.mp4"), true);
+    assert.equal(partialUpload.ok, true);
+    await assert.rejects(() => extractSubmissionArchives(partialCreated.submissionId, partialDrive.fetchImpl));
+    const partialVideos = await getPool().query<{ original_filename: string }>(
+      `SELECT so.original_filename FROM videos v
+       JOIN storage_objects so ON so.id = v.storage_object_id
+       JOIN submissions s ON s.id = v.submission_id
+       WHERE s.public_id = $1 AND so.provider_object_id IS NOT NULL`,
+      [partialCreated.submissionId],
+    );
+    assert.equal(partialVideos.rows.some((row) => row.original_filename === "ok.mp4"), true);
+    assert.equal(partialVideos.rows.some((row) => row.original_filename === "../evil.mp4"), false);
     } finally {
       restoreFolders();
     }
@@ -483,3 +507,11 @@ describe("consent and access", () => {
     assert.match(created.submissionId, /^PL-/);
   });
 });
+
+async function extractSubmissionArchives(submissionId: string, fetchImpl: typeof fetch) {
+  const archives = await getPool().query<{ id: string }>(
+    `SELECT archives.id::text FROM archives JOIN submissions ON submissions.id = archives.submission_id WHERE submissions.public_id = $1`,
+    [submissionId],
+  );
+  for (const archive of archives.rows) await extractStoredArchive(Number(archive.id), fetchImpl, config);
+}

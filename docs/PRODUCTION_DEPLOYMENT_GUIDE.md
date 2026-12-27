@@ -79,9 +79,9 @@ Serve the site on one public origin. State-changing routes reject a request whos
 
 ## Migrations
 
-Migrations `0001` through `0014` run in filename order. Each file is applied inside a transaction and recorded with a checksum. A file that changes after it was applied is refused. There are no down migrations.
+Migrations `0001` through `0020` run in filename order. Each file is applied inside a transaction and recorded with a checksum. A file that changes after it was applied is refused. There are no down migrations.
 
-The database that holds `PL-2026-0001` (`petlens_google_test` in this workspace) has been migrated only through `0011`. Do not point production at that database. A new production database should get every migration, including `0014`, before the first submission.
+Do not point production at a database that already holds earlier test submissions. A new production database should get every migration through `0020` before the first submission.
 
 ## Backup and restore
 

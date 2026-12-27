@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { adminFromSession, csrfMatches, roleAllows } from "@/server/auth/admin";
 import { getPool } from "@/server/db/pool";
 import { originAllowed, redirectTo } from "@/server/security/origin";
+import { dogEntryBelongsToSubmission } from "@/server/services/admin-scope";
 import { confirmDogLink, undoDogLink } from "@/server/services/identity";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,9 @@ export async function POST(request: Request) {
   const undo = json?.undo === true || String(form?.get("action") ?? "") === "undo";
   const submission = String(form?.get("submission") ?? json?.submission ?? "");
   if (!Number.isInteger(entryId) || entryId <= 0) return NextResponse.json({ ok: false, message: "The dog link is incomplete." }, { status: 400 });
+  if (!(await dogEntryBelongsToSubmission(entryId, submission))) {
+    return NextResponse.json({ ok: false, message: "That dog entry does not belong to this submission." }, { status: 403 });
+  }
   try {
     if (undo) {
       await undoDogLink(entryId, admin.userId);

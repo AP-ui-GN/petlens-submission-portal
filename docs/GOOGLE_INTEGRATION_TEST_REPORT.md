@@ -249,6 +249,32 @@ Synthetic submission `PL-2026-8802` was created under the existing `01 - Incomin
 
 None. The ownership guard from the earlier commit on this branch is unchanged.
 
+## 17. Research-data audit
+
+Prepared: 17 Dec 2026, about 9:25 PM America/New_York, on `cursor/research-data-architecture-e680` at the then-current pull request #10 head `402c435`. Pull request #10 was still open. `main` was still `56aab9a`. One `verify` check on that head was still running. Browser and docker on that head had passed. Pull request #8 was open, conflicting, and was not merged.
+
+Those sentences describe 9:25 PM. Later the same evening, pull request #10 was merged. Current `main` is `c0cdba8a2aacaebe27e18c562876fa5461e00638`. Pull request #8 is still open and conflicting. The test results below are unchanged.
+
+No new Google call was made in this audit. No code change. The documents are `docs/PETLENS_DATA_REQUIREMENTS.md`, `docs/PETLENS_DATA_ARCHITECTURE.md`, `docs/GOOGLE_SHEETS_DATA_MAPPING.md`, and `docs/PETLENS_OPERATIONS_GUIDE.md`.
+
+| Requirement | Result |
+| --- | --- |
+| Unique `PL-…` submission id, many submissions per email and per organization | **PASS** in the schema and create path. Not re-tested live |
+| Persistent `DOG-…` id and per-submission entries that are not overwritten | **PASS** in the schema. A new entry still inserts a new dog. A claimed id stays pending until an administrator confirms it |
+| Unique `VID-…` id, filename is not the identity, many recordings per dog | **PASS** in the schema and in the earlier live duplicate-name test |
+| Gait, surface, camera angle, slow motion, and recording date with `unknown` distinct from `not_provided` | **PASS** in PostgreSQL. Not columns on `VIDEO INVENTORY` |
+| Technical metadata without replacing the file | **PASS** in `video_technical_metadata`. Live probe of synthetic bytes failed closed. Section 15 |
+| Documents separate from videos, archives separate from extracted files | **PASS** in the schema and in the earlier zip test |
+| Health, injuries, sex, organization type | **BLOCKED** as collection. No columns. Sheet health and injury cells are written blank on purpose |
+| `RESPONSES` | **PASS** as a decision not to write it. The 22 form columns are not stored as answers. Stored research text is on the submission |
+| Five consent columns | **PASS** as a guard, not as five decisions. The writer leaves them blank and puts the consent version label in `Submission Authorization`. A workbook test checks the placeholder label. No approved permission codes exist |
+| `BATCH SUBMISSIONS` | **PASS** as a per-submission upload count, not a multi-submission batch. There is no batch table. The operational tab is absent and was not created |
+| Admin Retry job button and `requeueFailedJob` | **PASS** as code on current `main`. The submission page posts a failed job, including `sheets.sync`, to `/api/admin/jobs`. Not exercised in a browser session, and not a live Sheets recovery |
+| Live sheet create, update, and retry recovery | **BLOCKED.** No test spreadsheet id. The operational workbook was not written. The retry button does not prove a Sheets write succeeded |
+| Folder ids saved in the host environment | **BLOCKED.** Verified in a test process only. `.env.local` still lacks the three names |
+| Drive ownership guard | **PASS.** Mocked tests on the earlier commit. Not repeated live |
+| Full automated suite, typecheck, and ESLint | **PASS** on this documentation commit. `npm test` passed 104 tests. `npx tsc --noEmit` and ESLint passed. No application code changed, so this is not a new live Google result |
+
 ## 10. Tests that could not be executed
 
 | Test | Why |
@@ -265,10 +291,14 @@ None. The ownership guard from the earlier commit on this branch is unchanged.
 2. Supply a spreadsheet id that is not `Data - PETLENS FORM`, using the procedure in section 14, before any sync test.
 3. Approved consent wording and official permission codes are still not installed. Placeholder consent is not production consent. The synthetic reviews in section 15 are not legal approvals.
 4. Synthetic files remain: `PL-2026-8800` and `PL-2026-8801` in incoming; `PL-2026-8802` in incoming with `retry.mp4` and `large.mp4`; `VID-000002__approve-me.mp4` in `02 - Approved Videos`; `VID-000003__reject-me.mp4` in `03 - Rejected Videos`. Cleanup was not done.
-5. Pull request #8 is still open and must not be merged. Pull request #10 was not merged.
+5. Pull request #8 is still open, conflicting, and must not be merged. Pull request #10 is merged. Current `main` is `c0cdba8a2aacaebe27e18c562876fa5461e00638`. During the Drive test in sections 1 through 16, pull request #10 had not been merged and `main` was `56aab9a`.
+
+## 18. Synchronization correction
+
+This section is a code change, not a live Google result. Finalize sets the submission to `finalized` and enqueues `sheets.sync` in one transaction. A review saves the decision, bumps the desired sync version, and enqueues the same job in one transaction. The mirror writes only finalized submissions, drops a soft-deleted portal video or document even when it is the last row, and keeps a foreign row such as `FORM-VIDEO`. Five permission answers are stored separately and default to `not_provided`. No spreadsheet was written in this pass. Live create, update, retry, and recovery remain blocked until a spreadsheet other than `Data - PETLENS FORM` is configured.
 
 ## 12. Verdict
 
-**GOOGLE INTEGRATION PARTIALLY VERIFIED**
+**GOOGLE SHEETS INTEGRATION INCOMPLETE**
 
-Drive authentication, the existing folder hierarchy, upload, duplicate names, zip extraction, a forced interrupted upload, worker organization into the existing `02` and `03` folders, and a 256 MiB upload were verified. Sheets synchronization was not run. The only spreadsheet id available is the operational workbook, and several portal columns are still blank or unused, including all of `RESPONSES`. Production consent and permission codes are not installed. This is not a production-readiness verdict.
+Drive checks on the parent branch still stand. This requirements pass did not call Google. The consent writer no longer copies one status into five permission columns. Health, injury, and the legacy form's separate permission answers are not in PostgreSQL and were not invented. `RESPONSES` stays unwritten. `VIDEO INVENTORY` was not widened, because that would break the operational header. Live sheet create, update, and retry were not run. There is still no test spreadsheet. Production consent is not installed. The decision register and the implementation plan list what PetLens must choose before more sheet columns are added. This is not a production-readiness verdict.

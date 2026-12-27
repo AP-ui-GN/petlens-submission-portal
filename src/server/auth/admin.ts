@@ -1,10 +1,7 @@
 import { randomBytes } from "node:crypto";
-import type { JWTVerifyGetKey } from "jose";
 import { getPool } from "@/server/db/pool";
 import { hashToken } from "@/server/security/token";
-import { verifyGoogleIdToken } from "@/server/auth/google-id-token";
-
-export { googleIdTokenProblem } from "@/server/auth/google-id-token";
+import { verifyPassword } from "@/server/auth/password";
 
 export type AdminRole = "owner" | "admin" | "reviewer" | "dataset_user";
 
@@ -12,26 +9,24 @@ const SESSION_MS = 12 * 60 * 60 * 1000;
 
 export async function loginAdmin(input: {
   email: string;
-  idToken?: string;
-  keys?: JWTVerifyGetKey;
+  password?: string;
   ipHash?: string;
   userAgent?: string;
 }) {
   if (process.env.PETLENS_ENV === "production" && process.env.PETLENS_ADMIN_DEV_LOGIN === "1") {
     throw new Error("Development admin login is disabled in production.");
   }
-  if (input.idToken) {
-    const email = await verifyGoogleIdToken(input.idToken, process.env, input.keys);
-    if (email.toLowerCase() !== input.email.toLowerCase()) throw new Error("The Google account does not match.");
-  } else if (process.env.PETLENS_ADMIN_DEV_LOGIN !== "1" || process.env.PETLENS_ENV === "production") {
-    throw new Error("Google sign-in is required.");
-  }
-  const user = await getPool().query<{ id: string; role: AdminRole; status: string }>(
-    "SELECT id, role, status FROM admin_users WHERE email = $1",
+  const user = await getPool().query<{ id: string; role: AdminRole; status: string; password_hash: string | null }>(
+    "SELECT id, role, status, password_hash FROM admin_users WHERE email = $1",
     [input.email],
   );
   const row = user.rows[0];
   if (!row || row.status !== "active") throw new Error("This account is not allowed.");
+  const dev = process.env.PETLENS_ADMIN_DEV_LOGIN === "1" && process.env.PETLENS_ENV !== "production";
+  if (!dev) {
+    const ok = await verifyPassword(input.password ?? "", row.password_hash);
+    if (!ok) throw new Error("The email or password was not accepted.");
+  }
   const sessionId = randomBytes(32).toString("base64url");
   const csrf = randomBytes(32).toString("base64url");
   await getPool().query(
@@ -62,6 +57,10 @@ export async function adminFromSession(sessionId: string | undefined) {
   const row = result.rows[0];
   if (!row || row.status !== "active") return null;
   return { userId: Number(row.user_id), role: row.role };
+}
+
+export function isAdministrativeRole(role: AdminRole) {
+  return role === "owner" || role === "admin" || role === "reviewer";
 }
 
 export function roleAllows(role: AdminRole, action: "review" | "link" | "pii" | "download" | "tokens" | "export") {

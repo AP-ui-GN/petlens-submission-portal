@@ -1,13 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { inventoryFilterRange } from "../../src/server/google/sheets-mirror";
+import { parseContentRange } from "../../src/lib/content-range";
 
-describe("inventory sheet filter", () => {
-  it("does not stop the filter at one thousand rows", () => {
-    const range = inventoryFilterRange(7, 8);
-    assert.equal(range.sheetId, 7);
-    assert.equal(range.startRowIndex, 0);
-    assert.equal(range.endColumnIndex, 8);
-    assert.equal(Object.hasOwn(range, "endRowIndex"), false);
+describe("upload ranges", () => {
+  it("parses a content range against the declared size", () => {
+    assert.deepEqual(parseContentRange("bytes 0-3/4", 4), { start: 0, end: 3, size: 4 });
+    assert.equal(parseContentRange("bytes 0-3/5", 4), null);
   });
 });

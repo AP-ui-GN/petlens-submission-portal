@@ -1,12 +1,15 @@
 import { createServer } from "node:http";
-import { missingGoogleEnv } from "@/server/env";
+import { assertProductionRuntime } from "@/server/env";
+import { missingStorageEnv } from "@/server/storage/config";
 import { loadLocalEnv } from "@/server/env-file";
+import { getPool } from "@/server/db/pool";
 import { log } from "@/server/log";
 import { workerLoop } from "@/server/jobs/handlers";
 
 async function main() {
   loadLocalEnv();
-  log("info", "worker.google", { missing: missingGoogleEnv() });
+  assertProductionRuntime();
+  log("info", "worker.storage", { missing: missingStorageEnv() });
   startHealthServer();
   const controller = new AbortController();
   const stop = () => controller.abort();
@@ -26,8 +29,16 @@ function startHealthServer() {
       response.end();
       return;
     }
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ ok: true }));
+    void getPool()
+      .query("SELECT 1")
+      .then(() => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ ok: true, database: "ok" }));
+      })
+      .catch(() => {
+        response.writeHead(503, { "content-type": "application/json" });
+        response.end(JSON.stringify({ ok: false, database: "down" }));
+      });
   });
   server.listen(port);
 }

@@ -129,7 +129,9 @@ export async function stagedByteLength(sessionId: string) {
   return Number(row.rows[0]?.total ?? 0);
 }
 
-type PushProvider = Pick<StorageProvider, "name" | "beginUpload" | "uploadChunk">;
+type PushProvider = Pick<StorageProvider, "name" | "beginUpload" | "uploadChunk"> & {
+  capabilities?: Pick<StorageProvider["capabilities"], "uploadChunkMultiple">;
+};
 
 export async function pushStagedBytes(input: { sessionId: string; provider: PushProvider; containerId: string }) {
   const session = await getUpload(input.sessionId);
@@ -183,15 +185,28 @@ async function streamStaged(
     }
   }
   let offset = confirmed;
+  const multiple = Math.max(1, provider.capabilities?.uploadChunkMultiple ?? 1);
   while (offset < current.size) {
-    const row = await getPool().query<{ bytes: Buffer }>(
-      "SELECT bytes FROM upload_chunks WHERE upload_session_id = $1 AND offset_bytes = $2",
-      [current.id, offset],
-    );
-    const bytes = row.rows[0]?.bytes;
-    if (!bytes) throw new Error("Staged bytes have a gap.");
+    const parts: Buffer[] = [];
+    let gathered = 0;
+    while (offset + gathered < current.size && (gathered < multiple || current.size - (offset + gathered) > 0 && gathered === 0)) {
+      const row = await getPool().query<{ bytes: Buffer }>(
+        "SELECT bytes FROM upload_chunks WHERE upload_session_id = $1 AND offset_bytes = $2",
+        [current.id, offset + gathered],
+      );
+      const bytes = row.rows[0]?.bytes;
+      if (!bytes) throw new Error("Staged bytes have a gap.");
+      parts.push(bytes);
+      gathered += bytes.byteLength;
+      if (gathered >= multiple || offset + gathered >= current.size) break;
+    }
+    const bytes = Buffer.concat(parts);
     hash.update(bytes);
     const pushed = await provider.uploadChunk({ providerState: state, offset, bytes, total: current.size });
+    if (pushed.providerState) {
+      state = pushed.providerState;
+      await saveDriveSession(current.id, state);
+    }
     offset = pushed.nextOffset;
     await getPool().query("UPDATE upload_sessions SET provider_confirmed_bytes = $2 WHERE id = $1", [current.id, offset]);
     if (pushed.status === "complete" && pushed.object) {
@@ -199,5 +214,5 @@ async function streamStaged(
       return pushed.object.ref.id;
     }
   }
-  throw new Error("Drive did not finish the upload.");
+  throw new Error("Storage did not finish the upload.");
 }

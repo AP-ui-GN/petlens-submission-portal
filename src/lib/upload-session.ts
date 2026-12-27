@@ -5,6 +5,7 @@ export type FileOutcome = {
   message?: string;
   kind?: "video" | "document";
   size?: number;
+  clientFileKey?: string;
 };
 
 export type QueueStatus = "waiting" | "uploading" | "uploaded" | "failed";
@@ -89,6 +90,7 @@ function applyOutcome<T extends QueueItem>(item: T, result: FileOutcome): T {
       driveFileId: result.fileId,
       kind: result.kind ?? item.kind,
       name: result.name,
+      ...(result.clientFileKey ? { clientFileKey: result.clientFileKey } : {}),
       ...(result.size !== undefined ? { size: result.size } : {}),
     };
   }
@@ -97,7 +99,15 @@ function applyOutcome<T extends QueueItem>(item: T, result: FileOutcome): T {
 
 function outcomeItem<T extends QueueItem>(sibling: T, sourceKey: string, result: FileOutcome, index: number): T {
   const base = applyOutcome(
-    { ...sibling, key: `${sourceKey}:${index}:${result.name}`, name: result.name, status: "uploading", error: null, driveFileId: undefined },
+    {
+      ...sibling,
+      key: `${sourceKey}:${index}:${result.name}`,
+      name: result.name,
+      status: "uploading",
+      error: null,
+      driveFileId: undefined,
+      ...(result.clientFileKey ? { clientFileKey: result.clientFileKey } : {}),
+    },
     result,
   );
   return base;

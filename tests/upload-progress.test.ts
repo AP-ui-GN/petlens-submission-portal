@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { matchStoredUpload, nextChunkRange, uploadPercent, DRIVE_CHUNK_MULTIPLE } from "../src/lib/upload-progress";
-import { parseContentRange, offsetFromRangeHeader, uploadDriveRange } from "../src/server/google/ranges";
+import { parseContentRange } from "../src/lib/content-range";
 import { rateLimit, resetRateLimitForTests } from "../src/server/rate-limit";
 import { recordChunk, reserveUpload } from "../src/server/uploads/sessions";
 import { resetDatabase, sampleSubmission } from "./helpers/db";
@@ -18,7 +18,6 @@ describe("upload progress", () => {
     assert.equal(last?.end, DRIVE_CHUNK_MULTIPLE * 2 + 99);
     assert.equal(parseContentRange("bytes 0-255/1000", 1000)?.end, 255);
     assert.equal(parseContentRange("bytes 0-10/5", 5), null);
-    assert.equal(offsetFromRangeHeader("bytes=0-255"), 256);
   });
 
   it("matches a reselected file only when the name and size are the same", () => {
@@ -77,21 +76,6 @@ describe("upload sessions", () => {
     assert.equal(again.id, first.id);
     assert.equal(again.uploadedBytes, 256);
     assert.equal(again.driveSessionUrl, null);
-  });
-});
-
-describe("drive chunk upload", () => {
-  it("reads the confirmed range from a 308 and the file id from the final chunk", async () => {
-    const partial = await uploadDriveRange("https://upload.example/session", 0, 255, 300, new Uint8Array(256), async () => {
-      return new Response(null, { status: 308, headers: { range: "bytes=0-255" } });
-    });
-    assert.equal(partial.uploadedBytes, 256);
-    assert.equal(partial.fileId, undefined);
-    const done = await uploadDriveRange("https://upload.example/session", 256, 299, 300, new Uint8Array(44), async () => {
-      return new Response(JSON.stringify({ id: "file-1" }), { status: 200, headers: { "content-type": "application/json" } });
-    });
-    assert.equal(done.fileId, "file-1");
-    assert.equal(done.uploadedBytes, 300);
   });
 });
 

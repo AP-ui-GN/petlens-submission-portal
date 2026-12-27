@@ -3,16 +3,18 @@ import { z } from "zod";
 import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { notesSchema } from "@/lib/notes";
 import { readUploadLimits } from "@/lib/limits";
-import { readGoogleConfig, connectionCheck, type SubmitResponse } from "@/server/google/config";
-import { SubmissionNotSaved } from "@/server/google/errors";
+import { isSavedSubmission, storageConnectionCheck, type SubmitResponse } from "@/server/submit-response";
+import { SubmissionNotSaved } from "@/server/errors";
+import { storageReady, STORAGE_NOT_CONFIGURED } from "@/server/storage/config";
+import { prepareSubmissionTree } from "@/server/storage/tree";
 import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { captchaAllows } from "@/server/security/captcha";
 import { productionIntakeBlock } from "@/server/services/consent";
-import { createResearchSubmission, finalizePortalSubmission, prepareDriveTree } from "@/server/services/submissions";
-import { updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
-import { authorizeSubmission } from "@/server/services/submissions";
+import { createResearchSubmission, finalizePortalSubmission } from "@/server/services/submissions";
+import { replaceSubmissionContributors, updateDocumentMetadata, updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
+import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
 import { uploadOneFile } from "@/server/submissions";
 
 export const dynamic = "force-dynamic";
@@ -47,7 +49,10 @@ async function handleJson(request: Request) {
   }
   const intent = typeof body.intent === "string" ? body.intent : "check";
   if (intent === "check") {
-    const result = connectionCheck();
+    if (!storageReady()) {
+      return NextResponse.json({ ok: false, saved: false, connected: false, message: STORAGE_NOT_CONFIGURED }, { status: 503 });
+    }
+    const result = storageConnectionCheck();
     return NextResponse.json(result.body, { status: result.status });
   }
   if (intent === "create" && (body.consentAccepted !== true || typeof body.consentBodySha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.consentBodySha256))) {
@@ -57,10 +62,8 @@ async function handleJson(request: Request) {
     const intakeBlock = await productionIntakeBlock();
     if (intakeBlock) return NextResponse.json(failure(intakeBlock), { status: 400 });
   }
-  const config = readGoogleConfig();
-  if (!config && !driveSkipped()) {
-    const blocked = connectionCheck();
-    return NextResponse.json(blocked.body, { status: blocked.status });
+  if (!storageReady()) {
+    return NextResponse.json(failure(STORAGE_NOT_CONFIGURED), { status: 503 });
   }
   const record = recordSchema.safeParse(body.record);
   if (!record.success && intent !== "metadata") {
@@ -91,7 +94,7 @@ async function handleJson(request: Request) {
         consentAccepted: true,
         consentBodySha256,
       });
-      if (config && !created.alreadyExisted) await prepareDriveTree(config, created.submissionId);
+      await prepareSubmissionTree(created.submissionId);
       const response: SubmitResponse = {
         ok: true,
         saved: false,
@@ -111,10 +114,17 @@ async function handleJson(request: Request) {
       if (!isSubmissionPublicId(submissionId)) {
         return NextResponse.json(failure("The submission id is missing. Nothing was saved."), { status: 400 });
       }
-      const access = await authorizeSubmission(submissionId, uploadToken);
+      const access = intent === "finalize"
+        ? await authorizeSubmission(submissionId, uploadToken)
+        : await authorizeMutableSubmission(submissionId, uploadToken).catch((error: unknown) => {
+            if (error instanceof SubmissionNotSaved && error.message === FINALIZED_MUTATION_MESSAGE) return "finalized" as const;
+            throw error;
+          });
+      if (access === "finalized") return NextResponse.json(failure(FINALIZED_MUTATION_MESSAGE), { status: 409 });
       if (!access) return NextResponse.json(failure("The submission id is missing. Nothing was saved."), { status: 403 });
       const dogs = Array.isArray(body.dogs) ? (body.dogs as DogPlan[]) : undefined;
       const videos = Array.isArray(body.videos) ? body.videos : [];
+      const documents = Array.isArray(body.documents) ? body.documents : [];
       for (const video of videos) {
         if (!video || typeof video !== "object") continue;
         const item = video as Record<string, unknown>;
@@ -130,12 +140,44 @@ async function handleJson(request: Request) {
           cameraAngleStatus: statusSchema.safeParse(item.cameraAngleStatus).data as FieldStatus | undefined,
           isSlowMotion: typeof item.isSlowMotion === "boolean" ? item.isSlowMotion : null,
           isSlowMotionStatus: statusSchema.safeParse(item.isSlowMotionStatus).data as FieldStatus | undefined,
+          movementDirectionCode: typeof item.movementDirectionCode === "string" ? item.movementDirectionCode : null,
+          movementDirectionStatus: statusSchema.safeParse(item.movementDirectionStatus).data as FieldStatus | undefined,
+          visibleLimbs: typeof item.visibleLimbs === "string" ? item.visibleLimbs : null,
+          visibleLimbsStatus: statusSchema.safeParse(item.visibleLimbsStatus).data as FieldStatus | undefined,
+          wholeDogVisible: typeof item.wholeDogVisible === "boolean" ? item.wholeDogVisible : null,
+          wholeDogVisibleStatus: statusSchema.safeParse(item.wholeDogVisibleStatus).data as FieldStatus | undefined,
+          cameraPositionCode: typeof item.cameraPositionCode === "string" ? item.cameraPositionCode : null,
+          cameraPositionStatus: statusSchema.safeParse(item.cameraPositionStatus).data as FieldStatus | undefined,
+          videoQualityCode: typeof item.videoQualityCode === "string" ? item.videoQualityCode : null,
+          videoQualityStatus: statusSchema.safeParse(item.videoQualityStatus).data as FieldStatus | undefined,
+          lightingCode: typeof item.lightingCode === "string" ? item.lightingCode : null,
+          lightingStatus: statusSchema.safeParse(item.lightingStatus).data as FieldStatus | undefined,
+          recordingDevice: typeof item.recordingDevice === "string" ? item.recordingDevice : null,
+          recordingDeviceStatus: statusSchema.safeParse(item.recordingDeviceStatus).data as FieldStatus | undefined,
         });
       }
+      for (const document of documents) {
+        if (!document || typeof document !== "object") continue;
+        const item = document as Record<string, unknown>;
+        if (typeof item.clientFileKey !== "string") continue;
+        await updateDocumentMetadata(access.id, item.clientFileKey, {
+          categoryCode: typeof item.categoryCode === "string" && item.categoryCode.trim() ? item.categoryCode : null,
+          description: typeof item.description === "string" ? item.description : null,
+        });
+      }
+      const contributors = Array.isArray(body.contributors) ? body.contributors : [];
+      await replaceSubmissionContributors(
+        access.id,
+        contributors.flatMap((entry) => {
+          if (!entry || typeof entry !== "object") return [];
+          const item = entry as Record<string, unknown>;
+          if (typeof item.fullName !== "string" || typeof item.role !== "string") return [];
+          return [{ fullName: item.fullName, email: typeof item.email === "string" ? item.email : null, role: item.role }];
+        }),
+      );
       if (intent === "metadata") return NextResponse.json({ ok: true, saved: false, connected: true, submissionId });
       const failedCount = typeof body.failedCount === "number" && body.failedCount > 0 ? Math.floor(body.failedCount) : 0;
       const saved = await finalizePortalSubmission({
-        config,
         submissionId,
         uploadToken,
         failedCount,
@@ -159,21 +201,20 @@ async function handleJson(request: Request) {
       return NextResponse.json(response);
     }
   } catch (error) {
-    const message = error instanceof SubmissionNotSaved ? error.message : "The submission was not saved.";
-    const status = message.startsWith("Consent") || message.startsWith("Usage permissions") ? 400 : 502;
+    const detail = error instanceof Error ? error.message : "";
+    const message = error instanceof SubmissionNotSaved || detail.includes("Nothing was changed") ? detail : "The submission was not saved.";
+    const status = message === FINALIZED_MUTATION_MESSAGE ? 409 : message.startsWith("Consent") || message.startsWith("Usage permissions") || message.includes("Nothing was changed") ? 400 : 502;
     return NextResponse.json(failure(message), { status });
   }
   return NextResponse.json(failure("The submission could not be read. Nothing was saved."), { status: 400 });
 }
 
 async function handleUpload(request: Request) {
-  const config = readGoogleConfig();
-  if (!config && !driveSkipped()) {
-    const blocked = connectionCheck();
-    return NextResponse.json(blocked.body, { status: blocked.status });
+  if (!storageReady()) {
+    return NextResponse.json(failure(STORAGE_NOT_CONFIGURED), { status: 503 });
   }
   try {
-    const uploaded = await uploadOneFile({ config, request, limits: readUploadLimits() });
+    const uploaded = await uploadOneFile({ request, limits: readUploadLimits() });
     const response: SubmitResponse = uploaded.ok
       ? { ok: true, saved: false, connected: true, submissionId: uploaded.submissionId, files: uploaded.files }
       : {
@@ -189,10 +230,6 @@ async function handleUpload(request: Request) {
     const message = error instanceof SubmissionNotSaved ? error.message : "The file was not uploaded.";
     return NextResponse.json(failure(message), { status: 502 });
   }
-}
-
-function driveSkipped() {
-  return process.env.PETLENS_SKIP_DRIVE === "1" && process.env.PETLENS_ENV !== "production";
 }
 
 function emptyRecord() {
