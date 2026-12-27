@@ -5,8 +5,10 @@ import {
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
+  ListPartsCommand,
   PutObjectCommand,
   S3Client,
   UploadPartCommand,
@@ -120,6 +122,38 @@ export class S3CompatibleStorage implements StorageProvider {
     return { nextOffset: state.received, complete: Boolean(object), object: object ?? undefined };
   }
 
+  async checkConnectivity() {
+    await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+    return true;
+  }
+
+  async listUploadedParts(key: string, uploadId: string) {
+    const parts: Array<{ partNumber: number; etag: string; size: number }> = [];
+    let marker: string | undefined;
+    do {
+      const listed = await this.client.send(new ListPartsCommand({
+        Bucket: this.bucket,
+        Key: key,
+        UploadId: uploadId,
+        PartNumberMarker: marker,
+      }));
+      for (const part of listed.Parts ?? []) {
+        if (!part.PartNumber || !part.ETag) continue;
+        parts.push({ partNumber: part.PartNumber, etag: part.ETag, size: Number(part.Size ?? 0) });
+      }
+      marker = listed.IsTruncated ? listed.NextPartNumberMarker : undefined;
+    } while (marker);
+    return parts;
+  }
+
+  async abortMultipart(key: string, uploadId: string) {
+    await this.client.send(new AbortMultipartUploadCommand({
+      Bucket: this.bucket,
+      Key: key,
+      UploadId: uploadId,
+    }));
+  }
+
   async abortUpload(providerState: string) {
     const state = parseState(providerState);
     if (!state.uploadId) return;
@@ -189,19 +223,26 @@ export class S3CompatibleStorage implements StorageProvider {
   }
 
   async listObjects(prefix: string, namePrefix?: string) {
-    const result = await this.client.send(new ListObjectsV2Command({
-      Bucket: this.bucket,
-      Prefix: namePrefix ? `${prefix.replace(/\/$/, "")}/${namePrefix}` : prefix,
-    }));
-    return (result.Contents ?? []).flatMap((item) => {
-      if (!item.Key) return [];
-      return [{
-        ref: { provider: this.name, id: item.Key },
-        size: Number(item.Size ?? 0),
-        name: item.Key.split("/").pop(),
-        modifiedAt: item.LastModified,
-      } satisfies ObjectInfo];
-    });
+    const objects: ObjectInfo[] = [];
+    let token: string | undefined;
+    do {
+      const result = await this.client.send(new ListObjectsV2Command({
+        Bucket: this.bucket,
+        Prefix: namePrefix ? `${prefix.replace(/\/$/, "")}/${namePrefix}` : prefix,
+        ContinuationToken: token,
+      }));
+      for (const item of result.Contents ?? []) {
+        if (!item.Key) continue;
+        objects.push({
+          ref: { provider: this.name, id: item.Key },
+          size: Number(item.Size ?? 0),
+          name: item.Key.split("/").pop(),
+          modifiedAt: item.LastModified,
+        });
+      }
+      token = result.IsTruncated ? result.NextContinuationToken : undefined;
+    } while (token);
+    return objects;
   }
 
   async presignPut(key: string, mimeType: string, ttlSeconds: number) {

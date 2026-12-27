@@ -116,6 +116,7 @@ describe("consent and permission gate", () => {
       process.env.GOOGLE_OAUTH_REFRESH_TOKEN = google.token;
       process.env.GOOGLE_SHEET_ID = google.sheet;
       assert.equal(ready.status, 503);
+      delete process.env.PETLENS_ENV;
 
       const session = await reserveUpload({
         submissionId: opened.submissionId,

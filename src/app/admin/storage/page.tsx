@@ -5,6 +5,7 @@ import { getPool } from "@/server/db/pool";
 import { listDatasetShares } from "@/server/services/shares";
 import { storageUsage } from "@/server/storage/quota";
 import { missingStorageEnv, readObjectStoreConfig } from "@/server/storage/config";
+import { verifyStorageConnectivity } from "@/server/storage/connectivity";
 
 export const dynamic = "force-dynamic";
 
@@ -16,6 +17,7 @@ export default async function AdminStoragePage() {
   }
   const usage = await storageUsage();
   const config = readObjectStoreConfig();
+  const connectivity = await verifyStorageConnectivity();
   const csrf = cookieStore.get("petlens_csrf")?.value ?? "";
   const incomplete = await getPool().query(
     `SELECT id, status, planned_size, uploaded_bytes, last_error, updated_at
@@ -32,6 +34,15 @@ export default async function AdminStoragePage() {
       <p className="text-sm"><Link className="text-teal underline" href="/admin">Administration</Link></p>
       <h1 className="mt-2 text-3xl font-semibold text-navy">Storage</h1>
       <p className="mt-3 text-sm">Provider {config.provider}. Missing production settings: {missingStorageEnv().join(", ") || "none"}.</p>
+      {connectivity.status === "operational" ? (
+        <p className="mt-2 text-sm">Storage connectivity check succeeded.</p>
+      ) : connectivity.status === "local-development" ? (
+        <p className="mt-2 text-sm">Development is using local disk. Production requires Cloudflare R2 and does not fall back to local storage.</p>
+      ) : (
+        <p className="mt-2 text-sm text-danger">
+          Storage is not operational ({connectivity.status}). Production uploads stay blocked until R2 is configured and the bucket check succeeds. Local disk is not used as a production fallback.
+        </p>
+      )}
       <p className="mt-2 text-sm">Stored {usage.storedBytes} bytes. Reserved {usage.reservedBytes} bytes. Quota {usage.quotaBytes} bytes.</p>
       <p className="mt-2 text-sm">{usage.acceptingUploads ? "New uploads are accepted." : "Quota reached. Existing files remain downloadable."}</p>
       <p className="mt-2 text-sm">Historical Google Drive references still recorded: {historical.rows[0]?.count ?? 0}. Those files are not claimed as available in current storage.</p>

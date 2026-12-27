@@ -10,12 +10,12 @@ describe("submission folder ownership", () => {
     process.env.PETLENS_LOCAL_STORAGE_ROOT = `/tmp/petlens-tree-${Date.now()}`;
     const created = await sampleSubmission("new-folder");
     const tree = await prepareDriveTree(null, created.submissionId);
-    assert.equal(tree.rootId, `submissions/${created.submissionId}`);
+    assert.equal(tree.rootId, `incoming/${created.submissionId}`);
     const again = await prepareDriveTree(null, created.submissionId);
     assert.equal(again.rootId, tree.rootId);
     const rows = await getPool().query<{ count: string }>(
       "SELECT COUNT(*)::text AS count FROM storage_containers WHERE provider_container_id LIKE $1",
-      [`submissions/${created.submissionId}%`],
+      [`incoming/${created.submissionId}%`],
     );
     assert.equal(Number(rows.rows[0]?.count ?? 0) >= 4, true);
   });

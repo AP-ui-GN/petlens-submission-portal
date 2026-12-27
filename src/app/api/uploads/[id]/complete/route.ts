@@ -19,7 +19,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   try {
     await authorizeMutableSubmission(session.submissionId, uploadToken);
     const body = (await request.json().catch(() => null)) as { parts?: Array<{ partNumber: number; etag: string }> } | null;
-    await completeDirectUpload(id, body?.parts ?? []);
+    if (!(session.driveFileId && session.storageStatus === "uploaded")) {
+      await completeDirectUpload(id, body?.parts ?? []);
+    }
     const updated = await getUpload(id);
     return NextResponse.json({ ok: true, ...publicUpload(updated ?? session) });
   } catch (error) {
