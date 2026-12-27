@@ -1,3 +1,5 @@
-numpy>=1.26
-pillow>=10.0
-onnxruntime>=1.17
+# CPU inference runtime for scripts/ai/infer_frames.py.
+# System packages required separately: python3, ffmpeg/ffprobe.
+numpy==1.26.4
+pillow==13.0.0
+onnxruntime==1.32.0

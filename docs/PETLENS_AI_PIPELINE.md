@@ -20,7 +20,11 @@ PetLens inspects sampled video frames. Filenames are never used as classificatio
 - Version: `7.0`
 - Runtime: ONNX Runtime on CPU
 - Weights: `models/yolov5n.onnx`
+- Python packages: `requirements-ai.txt` (`numpy==1.26.4`, `pillow==13.0.0`, `onnxruntime==1.32.0`)
+- System packages: Python 3.12, FFmpeg, FFprobe
 - Private footage stays on the worker. No external AI API is called.
+
+This pipeline suggests camera angle, movement category, visibility, and quality. It does not measure stride, cadence, joint angles, or other biomechanics.
 
 The detector can find dogs. Camera angle and gait are suggestions with conservative confidence. Front and rear views are not distinguished reliably. Breed, age, weight, and health are never inferred from video.
 

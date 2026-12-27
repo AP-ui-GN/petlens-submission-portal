@@ -10,8 +10,13 @@ import os
 import sys
 from typing import Any
 
-import numpy as np
-from PIL import Image
+try:
+    import numpy as np
+    from PIL import Image
+except ImportError as error:
+    raise SystemExit(
+        f"AI runtime package is missing: {error}. Install requirements-ai.txt before running frame analysis."
+    ) from error
 
 DOG_CLASS = 16
 INPUT_SIZE = 640
@@ -134,8 +139,8 @@ def frame_metrics(path: str, detector: DogDetector) -> dict[str, Any]:
         x1, y1, x2, y2 = primary["box"]
         box_w = max(x2 - x1, 1e-6)
         box_h = max(y2 - y1, 1e-6)
-        aspect = box_w / box_h
-        coverage = box_w * box_h
+        aspect = float(box_w / box_h)
+        coverage = float(box_w * box_h)
     return {
         "width": image.size[0],
         "height": image.size[1],
@@ -249,6 +254,7 @@ def main() -> int:
     parser.add_argument("--medium", type=float, default=0.55)
     args = parser.parse_args()
     frames_spec = json.loads(args.frames)
+    require_ai_runtime()
     detector = DogDetector(args.model if os.path.isfile(args.model) else None)
     analyzed = []
     grays = []
@@ -291,14 +297,33 @@ def main() -> int:
     return 0
 
 
+def require_ai_runtime() -> None:
+    try:
+        import onnxruntime  # noqa: F401
+    except ImportError as error:
+        raise SystemExit(
+            f"AI runtime package is missing: {error}. Install requirements-ai.txt before running frame analysis."
+        ) from error
+
+
 def json_safe(value: Any) -> Any:
     if isinstance(value, dict):
-        return {key: json_safe(item) for key, item in value.items()}
-    if isinstance(value, list):
+        return {str(key): json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
         return [json_safe(item) for item in value]
+    if isinstance(value, np.ndarray):
+        return json_safe(value.tolist())
     if isinstance(value, np.generic):
-        return value.item()
-    return value
+        value = value.item()
+    if value is None or isinstance(value, (str, bool)):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return int(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Inference produced a non-finite number.")
+        return float(value)
+    raise TypeError(f"Inference output is not JSON serializable: {type(value).__name__}")
 
 
 if __name__ == "__main__":

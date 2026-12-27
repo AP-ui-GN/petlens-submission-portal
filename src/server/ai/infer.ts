@@ -71,7 +71,7 @@ function runPython(args: string[]) {
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) resolve(stdout);
-      else reject(new Error(stderr.trim() || "Frame analysis failed."));
+      else reject(new Error(stderr.trim() || "Frame analysis failed. Install requirements-ai.txt and confirm FFmpeg is available."));
     });
   });
 }
