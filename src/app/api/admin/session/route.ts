@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   try {
     const session = await loginAdmin({ email, password, userAgent: request.headers.get("user-agent") ?? undefined });
     if (form) {
-      const response = redirectTo(request, "/admin");
+      const response = redirectTo(request, session.mustChangePassword ? "/admin/password" : "/admin");
       for (const cookie of sessionCookie(session.sessionId, session.csrf)) response.headers.append("set-cookie", cookie);
       return response;
     }

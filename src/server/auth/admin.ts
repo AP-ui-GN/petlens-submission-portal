@@ -16,8 +16,8 @@ export async function loginAdmin(input: {
   if (process.env.PETLENS_ENV === "production" && process.env.PETLENS_ADMIN_DEV_LOGIN === "1") {
     throw new Error("Development admin login is disabled in production.");
   }
-  const user = await getPool().query<{ id: string; role: AdminRole; status: string; password_hash: string | null }>(
-    "SELECT id, role, status, password_hash FROM admin_users WHERE email = $1",
+  const user = await getPool().query<{ id: string; role: AdminRole; status: string; password_hash: string | null; must_change_password: boolean }>(
+    "SELECT id, role, status, password_hash, must_change_password FROM admin_users WHERE email = $1",
     [input.email],
   );
   const row = user.rows[0];
@@ -38,7 +38,7 @@ export async function loginAdmin(input: {
     `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id) VALUES ('admin', $1, 'admin.login', 'admin_user', $2)`,
     [String(row.id), String(row.id)],
   );
-  return { sessionId, csrf, role: row.role, userId: Number(row.id) };
+  return { sessionId, csrf, role: row.role, userId: Number(row.id), mustChangePassword: row.must_change_password };
 }
 
 export async function endAdminSession(sessionId: string | undefined) {
@@ -48,15 +48,15 @@ export async function endAdminSession(sessionId: string | undefined) {
 
 export async function adminFromSession(sessionId: string | undefined) {
   if (!sessionId) return null;
-  const result = await getPool().query<{ user_id: string; role: AdminRole; status: string }>(
-    `SELECT s.user_id, u.role, u.status
+  const result = await getPool().query<{ user_id: string; role: AdminRole; status: string; must_change_password: boolean }>(
+    `SELECT s.user_id, u.role, u.status, u.must_change_password
      FROM admin_sessions s JOIN admin_users u ON u.id = s.user_id
      WHERE s.id_hash = $1 AND s.expires_at > now()`,
     [hashToken(sessionId)],
   );
   const row = result.rows[0];
   if (!row || row.status !== "active") return null;
-  return { userId: Number(row.user_id), role: row.role };
+  return { userId: Number(row.user_id), role: row.role, mustChangePassword: row.must_change_password };
 }
 
 export function isAdministrativeRole(role: AdminRole) {

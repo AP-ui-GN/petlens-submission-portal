@@ -14,6 +14,14 @@ export default async function AdminPage({
   const params = await searchParams;
   const cookieStore = await cookies();
   const admin = await adminFromSession(cookieStore.get("petlens_admin")?.value);
+  if (admin?.mustChangePassword) {
+    return (
+      <main className="mx-auto max-w-xl px-6 py-16">
+        <p>Change the temporary administrator password before continuing.</p>
+        <p className="mt-3 text-sm"><a className="text-teal underline" href="/admin/password">Change password</a></p>
+      </main>
+    );
+  }
   if (admin && !isAdministrativeRole(admin.role)) {
     return (
       <main className="mx-auto max-w-xl px-6 py-16">

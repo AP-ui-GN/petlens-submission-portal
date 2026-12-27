@@ -19,6 +19,9 @@ export default async function AdminStoragePage({
   if (!admin || !isAdministrativeRole(admin.role)) {
     return <main className="mx-auto max-w-xl px-6 py-16"><p>Administrator sign-in is required.</p></main>;
   }
+  if (admin.mustChangePassword) {
+    return <main className="mx-auto max-w-xl px-6 py-16"><p><a className="text-teal underline" href="/admin/password">Change the temporary administrator password</a> before opening storage.</p></main>;
+  }
   const params = await searchParams;
   const probeStatus = typeof params.probe === "string" ? params.probe : "";
   const usage = await storageUsage();

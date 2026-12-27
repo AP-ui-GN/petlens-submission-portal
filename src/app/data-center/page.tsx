@@ -32,6 +32,7 @@ export default async function DataCenterPage({
       </main>
     );
   }
+  const bulkId = text(params.bulk);
   const collection = text(params.collection);
   const q = text(params.q);
   const cameraAngle = text(params.cameraAngle);
@@ -120,12 +121,19 @@ export default async function DataCenterPage({
         </select>
         <button className="border border-navy px-3 py-2 text-sm font-semibold text-navy" type="submit">Filter</button>
       </form>
+      {bulkId ? (
+        <p className="mt-4 text-sm">
+          Bulk download {bulkId}. <a className="text-teal underline" href={`/api/data-center/bulk?id=${encodeURIComponent(bulkId)}`}>Check or download the archive</a>.
+        </p>
+      ) : null}
       {files.length === 0 ? (
         <p className="mt-8 text-sm text-muted">No files match this view.</p>
       ) : (
-        <table className="mt-6 w-full text-left text-sm">
+        <form className="mt-6" method="post" action="/api/data-center/bulk">
+        <table className="w-full text-left text-sm">
           <thead>
             <tr className="border-b border-line text-muted">
+              <th className="py-2">Select</th>
               <th className="py-2">File</th>
               <th>Submission</th>
               <th>Angle / gait</th>
@@ -136,6 +144,11 @@ export default async function DataCenterPage({
           <tbody>
             {files.map((file) => (
               <tr key={`${file.kind}-${file.public_id}`} className="border-b border-line">
+                <td className="py-2">
+                  {file.availability === "available" ? (
+                    <input type="checkbox" name="file" value={`${file.kind}:${file.public_id}`} />
+                  ) : null}
+                </td>
                 <td className="py-2">
                   {file.kind === "video" ? (
                     <Link className="text-teal underline" href={`/data-center/videos/${file.public_id}`}>{file.original_filename}</Link>
@@ -152,6 +165,8 @@ export default async function DataCenterPage({
             ))}
           </tbody>
         </table>
+        <button className="mt-4 border border-navy px-3 py-2 text-sm font-semibold text-navy" type="submit">Prepare bulk ZIP</button>
+        </form>
       )}
     </main>
   );
