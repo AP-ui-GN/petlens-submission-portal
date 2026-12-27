@@ -1,4 +1,7 @@
 import { getPool } from "@/server/db/pool";
+import { grantAllows } from "@/server/services/access";
+import { portalShareAllows } from "@/server/services/shares";
+import type { DataCenterScope } from "@/server/services/data-center-access";
 import { isHistoricalProvider } from "@/server/storage/download";
 
 export type DataCenterFilter = {
@@ -13,6 +16,7 @@ export type DataCenterFilter = {
   breed?: string;
   status?: string;
   dog?: string;
+  scope?: DataCenterScope;
 };
 
 export async function listCollections() {
@@ -25,6 +29,7 @@ export async function listCollections() {
 export async function listDataCenterFiles(filter: DataCenterFilter) {
   const values: unknown[] = [];
   const where = ["files.deleted_at IS NULL"];
+  applyScope(filter, values, where);
   if (filter.collection) {
     values.push(filter.collection);
     where.push(`s.collection_code = $${values.length}`);
@@ -36,10 +41,6 @@ export async function listDataCenterFiles(filter: DataCenterFilter) {
   if (filter.organizationId) {
     values.push(filter.organizationId);
     where.push(`s.organization_id = $${values.length}`);
-  }
-  if (filter.accountEmail && !filter.admin) {
-    values.push(filter.accountEmail.trim().toLowerCase());
-    where.push(`lower(r.email::text) = $${values.length}`);
   }
   if (filter.cameraAngle) {
     values.push(filter.cameraAngle);
@@ -111,7 +112,7 @@ export async function listDataCenterFiles(filter: DataCenterFilter) {
   }));
 }
 
-export async function videoDetail(publicId: string, scope: { admin?: boolean; accountEmail?: string }) {
+export async function videoDetail(publicId: string, scope: DataCenterScope | { admin?: boolean; accountEmail?: string }) {
   const result = await getPool().query(
     `SELECT v.public_id, v.review_status, v.recorded_on, v.recorded_on_status, v.camera_angle_code, v.camera_angle_status,
             v.gait_type_code, v.gait_type_status, v.is_slow_motion, v.is_slow_motion_status, v.surface_code, v.surface_status,
@@ -142,7 +143,43 @@ export async function videoDetail(publicId: string, scope: { admin?: boolean; ac
   );
   const row = result.rows[0];
   if (!row) return null;
-  if (!scope.admin && scope.accountEmail && String(row.email).toLowerCase() !== scope.accountEmail.trim().toLowerCase()) {
+  if (!(await canAccessFile(normalizeScope(scope), {
+    email: String(row.email),
+    submissionId: String(row.submission_id),
+    dogId: row.dog_id ? String(row.dog_id) : null,
+    reviewStatus: row.review_status ? String(row.review_status) : null,
+    kind: "video",
+  }))) {
+    return null;
+  }
+  return {
+    ...row,
+    availability: isHistoricalProvider(row.provider) ? "historical" : row.provider_object_id ? "available" : "missing",
+  };
+}
+
+export async function documentDetail(publicId: string, scope: DataCenterScope) {
+  const result = await getPool().query(
+    `SELECT d.public_id, so.original_filename, so.size_bytes::text AS size_bytes, so.mime_type, so.provider, so.provider_object_id,
+            s.public_id AS submission_id, s.collection_code, r.email::text AS email, o.name AS organization_name
+     FROM documents d
+     JOIN submissions s ON s.id = d.submission_id
+     JOIN organizations o ON o.id = s.organization_id
+     JOIN researchers r ON r.id = s.researcher_id
+     LEFT JOIN storage_objects so ON so.id = d.storage_object_id
+     WHERE d.public_id = $1 AND d.deleted_at IS NULL`,
+    [publicId],
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  const approved = row.collection_code === "approved";
+  if (!(await canAccessFile(scope, {
+    email: String(row.email),
+    submissionId: String(row.submission_id),
+    dogId: null,
+    reviewStatus: approved ? "approved" : null,
+    kind: "document",
+  }))) {
     return null;
   }
   return {
@@ -167,4 +204,89 @@ export function unknownText(status: string | null | undefined, value: unknown) {
   if (status === "not_applicable") return "Not applicable";
   if (status !== "provided" || value == null || value === "") return "Not provided";
   return String(value);
+}
+
+function applyScope(filter: DataCenterFilter, values: unknown[], where: string[]) {
+  const scope = filter.scope ?? legacyScope(filter);
+  if (!scope) {
+    where.push("FALSE");
+    return;
+  }
+  if (scope.kind === "all") return;
+  if (scope.kind === "portal") {
+    values.push(scope.email.trim().toLowerCase());
+    const emailIdx = values.length;
+    values.push(scope.accountId);
+    const accountIdx = values.length;
+    where.push(`(
+      lower(r.email::text) = $${emailIdx}
+      OR EXISTS (
+        SELECT 1 FROM dataset_shares sh
+        WHERE sh.portal_account_id = $${accountIdx}
+          AND sh.revoked_at IS NULL
+          AND (sh.expires_at IS NULL OR sh.expires_at > now())
+          AND (
+            (files.kind = 'video' AND v.review_status = 'approved')
+            OR (files.kind = 'document' AND s.collection_code = 'approved')
+          )
+          AND (
+            sh.scope_type = 'all_approved'
+            OR (sh.scope_type = 'submission' AND sh.scope_id = s.public_id)
+            OR (sh.scope_type = 'dog' AND sh.scope_id IS NOT NULL AND sh.scope_id = dogs.public_id)
+          )
+      )
+    )`);
+    return;
+  }
+  values.push(scope.userId);
+  const userIdx = values.length;
+  where.push(`(
+    files.kind = 'video'
+    AND v.review_status = 'approved'
+    AND EXISTS (
+      SELECT 1 FROM usage_permission_types p
+      WHERE p.code = COALESCE(v.usage_permission_code, s.default_usage_permission_code)
+        AND p.allows_dataset_access = true
+    )
+    AND EXISTS (
+      SELECT 1 FROM access_grants g
+      WHERE g.user_id = $${userIdx}
+        AND g.revoked_at IS NULL
+        AND (g.expires_at IS NULL OR g.expires_at > now())
+        AND (
+          g.scope_type = 'all_approved'
+          OR (g.scope_type = 'submission' AND g.scope_id = s.public_id)
+          OR (g.scope_type = 'dog' AND g.scope_id IS NOT NULL AND g.scope_id = dogs.public_id)
+        )
+    )
+  )`);
+}
+
+function legacyScope(filter: DataCenterFilter): DataCenterScope | null {
+  if (filter.admin) return { kind: "all", adminId: 0 };
+  if (filter.accountEmail) return { kind: "portal", email: filter.accountEmail, accountId: 0 };
+  return null;
+}
+
+function normalizeScope(scope: DataCenterScope | { admin?: boolean; accountEmail?: string }): DataCenterScope | null {
+  if ("kind" in scope) return scope;
+  return legacyScope(scope);
+}
+
+async function canAccessFile(
+  scope: DataCenterScope | null,
+  file: { email: string; submissionId: string; dogId: string | null; reviewStatus: string | null; kind: "video" | "document" },
+) {
+  if (!scope) return false;
+  if (scope.kind === "all") return true;
+  if (scope.kind === "portal") {
+    if (file.email.trim().toLowerCase() === scope.email.trim().toLowerCase()) return true;
+    return portalShareAllows(scope.accountId, {
+      submissionId: file.submissionId,
+      dogId: file.dogId,
+      approved: file.reviewStatus === "approved",
+    });
+  }
+  if (file.kind !== "video" || file.reviewStatus !== "approved") return false;
+  return grantAllows(scope.userId, { submission_public_id: file.submissionId, dog_public_id: file.dogId });
 }

@@ -20,7 +20,7 @@ export async function resetDatabase() {
       access_grants, dataset_exports, api_tokens, review_decisions, admin_sessions, admin_users,
       jobs, storage_daily_usage, sheet_sync_state, video_technical_metadata,
       video_ai_frames, video_ai_analyses, video_classification_reviews, video_classification_history,
-      download_events, password_reset_tokens, portal_sessions, organization_memberships, portal_accounts,
+      dataset_shares, download_events, password_reset_tokens, portal_sessions, organization_memberships, portal_accounts,
       owner_submission_details, upload_parts, storage_import_records, institutional_connections,
       documents, videos, archives, dog_match_candidates, dog_entries, dogs,
       upload_chunks, upload_sessions, storage_objects, storage_containers, consent_records,

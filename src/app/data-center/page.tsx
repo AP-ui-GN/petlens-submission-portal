@@ -1,7 +1,6 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { adminFromSession, isAdministrativeRole } from "@/server/auth/admin";
-import { portalAccountFromSession } from "@/server/auth/portal";
+import { dataCenterScopeFromCookies } from "@/server/services/data-center-access";
 import { listCollections, listDataCenterFiles } from "@/server/services/data-center";
 import { storageUsage } from "@/server/storage/quota";
 
@@ -14,9 +13,8 @@ export default async function DataCenterPage({
 }) {
   const params = await searchParams;
   const cookieStore = await cookies();
-  const admin = await adminFromSession(cookieStore.get("petlens_admin")?.value);
-  const portal = await portalAccountFromSession(cookieStore.get("petlens_portal")?.value);
-  if (!admin && !portal) {
+  const scope = await dataCenterScopeFromCookies(cookieStore);
+  if (!scope) {
     return (
       <main className="mx-auto max-w-xl px-6 py-16">
         <h1 className="text-2xl font-semibold text-navy">PetLens Data Center</h1>
@@ -41,7 +39,6 @@ export default async function DataCenterPage({
   const breed = text(params.breed);
   const status = text(params.status);
   const dog = text(params.dog);
-  const adminView = Boolean(admin && isAdministrativeRole(admin.role));
   const collections = await listCollections();
   const files = await listDataCenterFiles({
     collection: collection || undefined,
@@ -51,11 +48,19 @@ export default async function DataCenterPage({
     breed: breed || undefined,
     status: status || undefined,
     dog: dog || undefined,
-    admin: adminView,
-    accountEmail: adminView ? undefined : portal?.email,
+    scope,
   });
   const usage = await storageUsage();
   const current = collections.find((item) => item.code === collection);
+  const exportQuery = new URLSearchParams();
+  if (collection) exportQuery.set("collection", collection);
+  if (q) exportQuery.set("q", q);
+  if (cameraAngle) exportQuery.set("cameraAngle", cameraAngle);
+  if (gait) exportQuery.set("gait", gait);
+  if (breed) exportQuery.set("breed", breed);
+  if (status) exportQuery.set("status", status);
+  if (dog) exportQuery.set("dog", dog);
+  const exportSuffix = exportQuery.toString();
   return (
     <main className="mx-auto max-w-6xl px-6 py-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -69,7 +74,8 @@ export default async function DataCenterPage({
           </p>
         </div>
         <div className="flex gap-4 text-sm">
-          <Link className="text-teal underline" href="/api/data-center/export">Export CSV</Link>
+          <Link className="text-teal underline" href={`/api/data-center/export${exportSuffix ? `?${exportSuffix}` : ""}`}>Export CSV</Link>
+          <Link className="text-teal underline" href={`/api/data-center/export?format=xlsx${exportSuffix ? `&${exportSuffix}` : ""}`}>Export Excel</Link>
           <Link className="text-teal underline" href="/">Home</Link>
         </div>
       </div>
@@ -133,7 +139,9 @@ export default async function DataCenterPage({
                 <td className="py-2">
                   {file.kind === "video" ? (
                     <Link className="text-teal underline" href={`/data-center/videos/${file.public_id}`}>{file.original_filename}</Link>
-                  ) : file.original_filename}
+                  ) : (
+                    <a className="text-teal underline" href={`/api/data-center/documents/${file.public_id}/media`}>{file.original_filename}</a>
+                  )}
                   <div className="text-xs text-muted">{file.public_id}</div>
                 </td>
                 <td>{file.submission_id}<div className="text-xs text-muted">{file.organization_name}</div></td>

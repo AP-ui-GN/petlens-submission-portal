@@ -51,8 +51,22 @@ export async function completeDirectUpload(sessionId: string, parts: Array<{ par
   }
   const info = await storage.stat({ provider: storage.name, id: state.key });
   if (!info || info.size !== session.size) throw new Error("Storage did not confirm the uploaded file.");
-  await recordChunk(session.id, session.size, state.key);
+  const sha256 = await hashStoredObject(storage.name, state.key);
+  await recordChunk(session.id, session.size, state.key, sha256);
   return state.key;
+}
+
+async function hashStoredObject(provider: string, id: string) {
+  const { createHash } = await import("node:crypto");
+  const hash = createHash("sha256");
+  const stream = await currentStorage().openRead({ provider, id });
+  const reader = stream.getReader();
+  while (true) {
+    const piece = await reader.read();
+    if (piece.done) break;
+    hash.update(piece.value);
+  }
+  return hash.digest();
 }
 
 async function containerFor(submissionId: number, category: string) {

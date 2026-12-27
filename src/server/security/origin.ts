@@ -2,17 +2,21 @@ import { NextResponse } from "next/server";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-/** State-changing requests must send an Origin that matches the Host header. */
+/** State-changing requests must come from this site. */
 export function originAllowed(request: Request) {
   const origin = request.headers.get("origin");
-  if (!origin) return SAFE_METHODS.has(request.method.toUpperCase());
-  const host = requestHost(request);
+  const host = requestHost(request) ?? new URL(request.url).host;
   if (!host) return false;
-  try {
-    return new URL(origin).host === host;
-  } catch {
-    return false;
+  if (origin && origin !== "null") {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
   }
+  if (SAFE_METHODS.has(request.method.toUpperCase())) return true;
+  // Browsers send Origin: null on same-site form posts when Referrer-Policy is no-referrer.
+  return request.headers.get("sec-fetch-site") === "same-origin";
 }
 
 export function requestHost(request: Request) {

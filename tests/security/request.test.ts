@@ -24,6 +24,16 @@ describe("request security", () => {
     process.env.PETLENS_TRUST_PROXY = "1";
     assert.equal(originAllowed(forged), true);
     delete process.env.PETLENS_TRUST_PROXY;
+    const opaque = new Request("http://localhost/api/admin/session", {
+      method: "POST",
+      headers: { origin: "null", host: "localhost", "sec-fetch-site": "same-origin" },
+    });
+    assert.equal(originAllowed(opaque), true);
+    const opaqueForeign = new Request("http://localhost/api/admin/session", {
+      method: "POST",
+      headers: { origin: "null", host: "localhost", "sec-fetch-site": "cross-site" },
+    });
+    assert.equal(originAllowed(opaqueForeign), false);
     const get = new Request("http://localhost/api/health");
     assert.equal(originAllowed(get), true);
     const forwarded = new Request("http://localhost/api/uploads", { headers: { "x-forwarded-for": "203.0.113.5" } });

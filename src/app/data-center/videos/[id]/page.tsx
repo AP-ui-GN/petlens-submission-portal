@@ -1,8 +1,7 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { adminFromSession, isAdministrativeRole } from "@/server/auth/admin";
-import { portalAccountFromSession } from "@/server/auth/portal";
+import { dataCenterScopeFromCookies } from "@/server/services/data-center-access";
 import { unknownText, videoDetail } from "@/server/services/data-center";
 
 export const dynamic = "force-dynamic";
@@ -10,11 +9,10 @@ export const dynamic = "force-dynamic";
 export default async function VideoDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const cookieStore = await cookies();
-  const admin = await adminFromSession(cookieStore.get("petlens_admin")?.value);
-  const portal = await portalAccountFromSession(cookieStore.get("petlens_portal")?.value);
-  if (!admin && !portal) notFound();
-  const adminView = Boolean(admin && isAdministrativeRole(admin.role));
-  const video = await videoDetail(id, { admin: adminView, accountEmail: adminView ? undefined : portal?.email });
+  const scope = await dataCenterScopeFromCookies(cookieStore);
+  if (!scope) notFound();
+  const adminView = scope.kind === "all";
+  const video = await videoDetail(id, scope);
   if (!video) notFound();
   const csrf = cookieStore.get("petlens_csrf")?.value ?? "";
   return (
@@ -51,6 +49,8 @@ export default async function VideoDetailPage({ params }: { params: Promise<{ id
         <Item label="AI camera angle" value={video.ai_camera_angle || "Not analyzed"} />
         <Item label="AI gait" value={video.ai_gait || "Not analyzed"} />
         <Item label="AI confidence" value={video.overall_confidence == null ? "Not analyzed" : `${video.confidence_band} (${video.overall_confidence})`} />
+        <Item label="AI visibility" value={video.dog_visibility || "Not analyzed"} />
+        <Item label="AI quality" value={video.ai_quality || "Not analyzed"} />
         <Item label="Human classification" value={video.classification_review || "Pending"} />
       </dl>
       {video.reason ? <p className="mt-4 text-sm text-muted">{String(video.reason)}</p> : null}

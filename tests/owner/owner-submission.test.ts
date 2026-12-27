@@ -8,7 +8,7 @@ describe("dog owner submissions", () => {
   it("stores a walking video submission with unknown values and a unique reference", async () => {
     await resetDatabase();
     process.env.PETLENS_LOCAL_STORAGE_ROOT = `/tmp/petlens-owner-${Date.now()}`;
-    const file = new File([Buffer.from("fake-video-bytes")], "walk.mp4", { type: "video/mp4" });
+    const file = new File([Buffer.from("xxxxftypisomxxxx")], "walk.mp4", { type: "video/mp4" });
     const created = await createOwnerSubmission({
       fullName: "Owner Person",
       email: "owner@example.com",

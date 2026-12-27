@@ -21,17 +21,10 @@ export async function applySuggestedSort(input: {
   if (row.collection_code === "approved" || row.collection_code === "rejected" || row.collection_code === "archived") return;
   const needsReview = input.confidenceBand !== "high" || input.quality !== "usable";
   if (!needsReview) return;
-  const next = row.submission_kind === "owner" ? "owner" : "ai_review";
-  if (row.submission_kind === "owner") {
-    await getPool().query(
-      `UPDATE submissions SET collection_code = 'owner', updated_at = now() WHERE id = $1 AND collection_code NOT IN ('approved', 'rejected', 'archived')`,
-      [input.submissionId],
-    );
-    return;
-  }
+  const next = "ai_review";
   await getPool().query(
     `UPDATE submissions SET collection_code = $2, updated_at = now()
-     WHERE id = $1 AND collection_code IN ('incoming', 'ai_review', 'institutional')`,
+     WHERE id = $1 AND collection_code IN ('incoming', 'ai_review', 'institutional', 'owner')`,
     [input.submissionId, next],
   );
 }

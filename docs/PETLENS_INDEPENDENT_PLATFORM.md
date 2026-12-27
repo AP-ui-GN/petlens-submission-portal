@@ -33,7 +33,7 @@ Administrators sign in with email and password. Researcher and owner accounts us
 
 ## Institutional import
 
-The supported import is a ZIP package plus a JSON manifest with file names, sizes, and SHA-256 values. Imported files are stored by PetLens after checksum verification. A file that only points at an external location is not described as stored by PetLens.
+The supported import is a ZIP package plus a JSON manifest with file names, sizes, and SHA-256 values. After every checksum matches, PetLens stores the files in object storage and records an institutional submission. A file that only points at an external location is not described as stored by PetLens.
 
 ## CORS
 
@@ -43,7 +43,7 @@ The R2 bucket must allow browser `PUT` and `GET` from the PetLens site origin, a
 
 - `/researcher` keeps the institutional submission form.
 - `/owner` is the dog-owner form with four conditional paths.
-- `/data-center` lists authorized files, filters, playback, and CSV export.
+- `/data-center` lists authorized files, filters, playback, document download, CSV export, and Excel export. Administrators can share approved datasets with a researcher account.
 - `/admin` remains the submission review desk. `/admin/ai` and `/admin/storage` cover classification and quota.
 
 ## Historical files

@@ -7,7 +7,8 @@ import { reserveUpload } from "@/server/uploads/sessions";
 import { acceptDurableChunk, pushStagedBytes } from "@/server/uploads/staging";
 import { currentStorage } from "@/server/storage/runtime";
 import { assertStorageCapacity } from "@/server/storage/quota";
-import { mimeTypeFor } from "@/lib/research-files";
+import { classifyDatasetFile, mimeTypeFor } from "@/lib/research-files";
+import { magicByteProblem } from "@/lib/magic";
 
 const CATEGORIES = new Set(["walking_gait", "running_movement", "mobility_observation", "other_video"]);
 
@@ -125,6 +126,11 @@ export async function createOwnerSubmission(input: OwnerDraftInput & { videos: F
   if (!videosId) throw new Error("The submission folder is missing.");
 
   for (const file of input.videos) {
+    const classified = classifyDatasetFile(file.name, file.size);
+    if (classified.kind !== "video") throw new Error(classified.kind === "rejected" ? classified.reason : "Owner submissions accept videos only.");
+    const leading = new Uint8Array(await file.slice(0, 64).arrayBuffer());
+    const magic = magicByteProblem(file.name, leading);
+    if (magic) throw new Error(magic);
     const session = await reserveUpload({
       submissionId: draft.submissionId,
       clientFileKey: randomUUID(),
