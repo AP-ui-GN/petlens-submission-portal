@@ -64,6 +64,8 @@ Do not point production at a database that already holds local test submissions.
 
 Migrations run in filename order. Each file is applied inside a transaction and recorded with a checksum. A file that changes after it was applied is refused. There are no down migrations.
 
+The operational database `petlens` currently has migrations `0001` through `0020`. Migrations `0021` through `0023` are additive: portal accounts, collections, AI review tables, and dataset shares. Apply them only after a dump, and only on a disposable copy until launch is authorized. Do not rewrite historical Google Drive object rows as R2 objects.
+
 ## R2
 
 Set the four `PETLENS_R2_*` names on both processes. Configure bucket CORS from `docs/PETLENS_R2_SETUP.md`. Run the connection test from the web process and again from the worker process.

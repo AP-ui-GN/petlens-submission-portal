@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { matchStoredUpload, nextChunkRange, uploadPercent, DRIVE_CHUNK_MULTIPLE } from "../src/lib/upload-progress";
-import { parseContentRange } from "../src/lib/content-range";
+import { parseByteRange, parseContentRange } from "../src/lib/content-range";
 import { rateLimit, resetRateLimitForTests } from "../src/server/rate-limit";
 import { recordChunk, reserveUpload } from "../src/server/uploads/sessions";
 import { resetDatabase, sampleSubmission } from "./helpers/db";
@@ -18,6 +18,9 @@ describe("upload progress", () => {
     assert.equal(last?.end, DRIVE_CHUNK_MULTIPLE * 2 + 99);
     assert.equal(parseContentRange("bytes 0-255/1000", 1000)?.end, 255);
     assert.equal(parseContentRange("bytes 0-10/5", 5), null);
+    assert.deepEqual(parseByteRange("bytes=0-3", 10), { start: 0, end: 3 });
+    assert.deepEqual(parseByteRange("bytes=4-", 10), { start: 4, end: 9 });
+    assert.equal(parseByteRange("bytes=20-30", 10), undefined);
   });
 
   it("matches a reselected file only when the name and size are the same", () => {

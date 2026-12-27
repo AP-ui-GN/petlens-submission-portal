@@ -49,8 +49,8 @@ Required:
 
 - Origins: the production HTTPS origin, plus `http://localhost:3000` only while developing
 - Methods: `PUT`, `GET`, `HEAD`
-- Request headers: `Content-Type`, `Content-Length`
-- Exposed headers: `ETag`
+- Request headers: `Content-Type`, `Content-Length`, `Range`
+- Exposed headers: `ETag`, `Content-Range`, `Accept-Ranges`
 
 Apply it in the Cloudflare dashboard under the bucket CORS policy, or with Wrangler after you have authorized Cloudflare credentials:
 
@@ -83,6 +83,12 @@ The probe writes only under `connectivity-tests/`. It never uses submission obje
 Possible results: `not-configured`, `authentication-failure`, `bucket-inaccessible`, `write-failure`, `read-failure`, `verification-failure`, `delete-failure`, `unreachable`, `operational`.
 
 Do not declare storage operational until both the web process and the worker have completed this test against the same bucket.
+
+## Cost controls
+
+Cloudflare R2 Standard storage includes 10 GB-month, 1 million Class A operations, and 10 million Class B operations each month on the free tier. Egress is free. PetLens defaults `PETLENS_STORAGE_QUOTA_BYTES` to 10 GiB and returns HTTP 507 when that quota is reached. Do not raise the quota or enable a paid plan without authorization.
+
+Standard storage pricing is scheduled to change on 1 January 2027. Confirm the current Cloudflare pricing page before launch.
 
 ## Production safety
 

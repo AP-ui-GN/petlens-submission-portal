@@ -20,7 +20,12 @@ export default async function VideoDetailPage({ params }: { params: Promise<{ id
       <p className="text-sm text-muted"><Link href="/data-center">Data Center</Link> / {String(video.public_id)}</p>
       <h1 className="mt-2 text-3xl font-semibold text-navy">{String(video.original_filename ?? video.public_id)}</h1>
       {video.availability === "available" ? (
-        <video className="mt-6 w-full bg-black" controls src={`/api/data-center/videos/${encodeURIComponent(id)}/media`} />
+        <>
+          <video className="mt-6 w-full bg-black" controls src={`/api/data-center/videos/${encodeURIComponent(id)}/media`} />
+          <p className="mt-3 text-sm">
+            <a className="text-teal underline" href={`/api/data-center/videos/${encodeURIComponent(id)}/media?download=1`}>Download original</a>
+          </p>
+        </>
       ) : (
         <p className="mt-6 text-sm text-danger">
           {video.availability === "historical"
