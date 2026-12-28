@@ -10,7 +10,7 @@ export function sanitizeFilename(name: string) {
   return `${safe.slice(0, max - extension.length)}${extension}`;
 }
 
-/** Stored names lead with a public id so two files can share an original name. */
+/** Stored names include the file public id so two files can share an original name. */
 export function storedObjectName(publicId: string, original: string) {
-  return `${publicId}__${sanitizeFilename(original)}`;
+  return `${publicId}/${sanitizeFilename(original)}`;
 }

@@ -1,0 +1,16 @@
+# Replace YOUR_PRODUCTION_ORIGIN with the approved hostname. Do not invent a domain.
+# Caddy obtains HTTPS certificates automatically after DNS points at this host.
+
+YOUR_PRODUCTION_ORIGIN {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+	reverse_proxy web:3000 {
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-For {remote_host}
+	}
+}

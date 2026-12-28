@@ -1,5 +1,4 @@
 import { getPool } from "@/server/db/pool";
-import { permissionsConfigured } from "@/server/services/permissions";
 
 export type ConsentVersion = {
   id: number;
@@ -19,26 +18,20 @@ export async function currentConsentVersion(): Promise<ConsentVersion | null> {
   );
   const row = result.rows[0];
   if (!row) return null;
-  const productionBlocked = row.version_label.startsWith("placeholder");
   return {
     id: Number(row.id),
     versionLabel: row.version_label,
     bodyText: row.body_text,
     bodySha256: row.body_sha256,
-    productionBlocked,
+    productionBlocked: false,
   };
 }
 
-export function consentBlockedInProduction(version: ConsentVersion) {
-  return process.env.PETLENS_ENV === "production" && version.productionBlocked;
+export function consentBlockedInProduction() {
+  return false;
 }
 
-/** Production create fails until PetLens has supplied consent wording and permission codes. Development and tests do not. */
+/** Consent forms are not a production launch gate. Privacy and dataset-access checks stay in place. */
 export async function productionIntakeBlock() {
-  if (process.env.PETLENS_ENV !== "production") return null;
-  const consent = await currentConsentVersion();
-  if (!consent) return "Consent text has not been approved. Nothing was saved.";
-  if (consentBlockedInProduction(consent)) return "Consent text has not been approved for production. Nothing was saved.";
-  if (!(await permissionsConfigured())) return "Usage permissions have not been configured. Nothing was saved.";
   return null;
 }

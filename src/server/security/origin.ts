@@ -24,6 +24,15 @@ export function requestHost(request: Request) {
   return host?.split(",")[0]?.trim() || null;
 }
 
+export function publicAppUrl() {
+  return process.env.PETLENS_PUBLIC_URL?.trim().replace(/\/$/, "") ?? "";
+}
+
+export function publicAppPath(path: string) {
+  const base = publicAppUrl();
+  return base ? `${base}${path.startsWith("/") ? path : `/${path}`}` : path;
+}
+
 export function redirectTo(request: Request, path: string) {
   const host = requestHost(request) ?? new URL(request.url).host;
   const proto = process.env.PETLENS_TRUST_PROXY === "1" ? request.headers.get("x-forwarded-proto") ?? "https" : new URL(request.url).protocol.replace(":", "");

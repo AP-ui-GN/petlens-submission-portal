@@ -51,6 +51,7 @@ describe("request security", () => {
     const csp = values.find((header) => header.key === "Content-Security-Policy")?.value ?? "";
     assert.match(csp, /frame-ancestors 'none'/);
     assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /connect-src 'self' https:\/\/\*\.r2\.cloudflarestorage\.com/);
   });
 });
 

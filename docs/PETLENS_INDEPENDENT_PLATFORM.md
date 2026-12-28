@@ -15,7 +15,9 @@ Production requires:
 
 The browser uploads directly to storage with short-lived signed URLs. Storage credentials stay on the server. Presigned POST is not used.
 
-When R2 is not configured and the process is not in production, PetLens stores objects under `PETLENS_LOCAL_STORAGE_ROOT`.
+When R2 is not configured and the process is not in production, PetLens stores objects under `PETLENS_LOCAL_STORAGE_ROOT`. Production refuses local disk and does not switch providers if R2 is missing or unreachable.
+
+See `docs/PETLENS_PRODUCTION_ARCHITECTURE.md` for the full component, upload, and recovery design.
 
 ## Quota
 
@@ -25,7 +27,7 @@ When R2 is not configured and the process is not in production, PetLens stores o
 
 Cloudflare's published R2 free tier is 10 GB-month of Standard storage, 1 million Class A operations, 10 million Class B operations, and free egress. Usage above that tier is billed. Confirm current prices before relying on them. A research video archive can exceed 10 GB quickly.
 
-Standard storage pricing is scheduled to change on 1 Jan 2027. Do not treat the free tier as permanent.
+Standard storage pricing is scheduled to change on 1 Jan 2027. Cloudflare's published Standard storage rate after that change is $0.0185 per GB-month for new subscriptions. Class A operations are $4.50 per million, Class B operations are $0.36 per million, and egress is free. Do not treat the free tier as permanent. PetLens does not upgrade plans or enable paid storage automatically.
 
 ## Sign-in
 

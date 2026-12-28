@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { uploadDirectParts } from "@/lib/direct-upload";
 
 const CATEGORIES = [
   { id: "walking_gait", label: "Walking / Gait Video", movement: ["Walking", "Trotting", "Not sure"] },
@@ -187,20 +188,14 @@ async function uploadVideo(draft: Draft, file: File, onProgress: (percent: numbe
     complete?: boolean;
     fileId?: string;
     message?: string;
-    direct?: { parts: Array<{ partNumber: number; url: string; start: number; end: number }> } | null;
+    direct?: { partSize: number; concurrency?: number; completed?: Array<{ partNumber: number; etag: string }>; parts: Array<{ partNumber: number; url: string; start: number; end: number }> } | null;
   };
   if (!started.ok || !startBody.uploadId) throw new Error(startBody.message || "The upload was not started.");
   if (startBody.complete && startBody.fileId) return;
-  if (startBody.direct?.parts?.length) {
-    const parts = [];
-    for (const part of startBody.direct.parts) {
-      const response = await fetch(part.url, { method: "PUT", body: file.slice(part.start, part.end) });
-      if (!response.ok) throw new Error("Storage did not accept an upload part.");
-      const etag = response.headers.get("etag");
-      if (!etag) throw new Error("Storage did not confirm an upload part.");
-      parts.push({ partNumber: part.partNumber, etag });
-      onProgress(Math.round((part.end / file.size) * 100));
-    }
+  if (startBody.direct && (startBody.direct.parts.length > 0 || (startBody.direct.completed?.length ?? 0) > 0)) {
+    const parts = await uploadDirectParts(file, { mode: "direct", ...startBody.direct }, (uploadedBytes) => {
+      onProgress(Math.round((uploadedBytes / file.size) * 100));
+    });
     const completed = await fetch(`/api/uploads/${startBody.uploadId}/complete`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-petlens-upload-token": draft.uploadToken },

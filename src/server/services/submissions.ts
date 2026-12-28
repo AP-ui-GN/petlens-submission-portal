@@ -3,7 +3,7 @@ import { isSubmissionPublicId, isUuid } from "@/lib/ids";
 import { getPool } from "@/server/db/pool";
 import { withTransaction } from "@/server/db/tx";
 import { SubmissionNotSaved } from "@/server/errors";
-import { currentConsentVersion, productionIntakeBlock } from "@/server/services/consent";
+import { currentConsentVersion } from "@/server/services/consent";
 import { recordUnprovidedPermissions } from "@/server/services/permissions-record";
 import { prepareSubmissionTree } from "@/server/storage/tree";
 import { applyDogPlan, type DogPlan } from "@/server/services/identity";
@@ -35,8 +35,6 @@ export async function createResearchSubmission(input: CreateInput) {
   if (input.consentBodySha256.toLowerCase() !== consent.bodySha256.toLowerCase()) {
     throw new SubmissionNotSaved("Consent is required. Nothing was saved.");
   }
-  const intakeBlock = await productionIntakeBlock();
-  if (intakeBlock) throw new SubmissionNotSaved(intakeBlock);
   try {
     return await withTransaction((client) => insertSubmission(client, input, consent.bodyText));
   } catch (error) {

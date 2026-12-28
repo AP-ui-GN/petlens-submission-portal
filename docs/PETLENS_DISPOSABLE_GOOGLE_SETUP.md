@@ -1,5 +1,7 @@
 # PetLens disposable Google setup
 
+Superseded. Disposable Google integration is no longer part of the runtime. Use a disposable R2 bucket or the `connectivity-tests/` prefix for storage tests.
+
 This is the setup for a controlled Google test. It is not approval to use the operational PetLens Dataset or `Data - PETLENS FORM`.
 
 Do not paste credentials or folder ids into chat, commits, or this document.

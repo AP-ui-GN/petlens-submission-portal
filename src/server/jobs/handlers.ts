@@ -9,6 +9,8 @@ import { getPool } from "@/server/db/pool";
 import { downloadStoredObject } from "@/server/storage/download";
 import { currentStorage } from "@/server/storage/runtime";
 import { purgeExpiredSessions } from "@/server/uploads/sessions";
+import { buildBulkDownload, expireBulkDownloads } from "@/server/services/bulk-download";
+import { generateVideoThumbnail } from "@/server/media/thumbnail";
 import { claimJobs, finishJob, JOB_LEASE_RENEW_MS, newLeaseOwner, recoverStuckJobs, renewJobLease } from "@/server/jobs/queue";
 import { log } from "@/server/log";
 
@@ -19,7 +21,10 @@ export async function runClaimedJob(job: Claimed) {
     void renewJobLease(job.id, job.leaseOwner);
   }, JOB_LEASE_RENEW_MS);
   try {
-    if (job.kind === "upload.expire") await purgeExpiredSessions();
+    if (job.kind === "upload.expire") {
+      await purgeExpiredSessions();
+      await expireBulkDownloads();
+    }
     else if (job.kind === "sheets.sync") {
       await finishJob(job.id, job.leaseOwner);
       return;
@@ -27,8 +32,10 @@ export async function runClaimedJob(job: Claimed) {
     else if (job.kind === "drive.organize" || job.kind === "storage.organize") await organizeReviewedVideo(Number(job.payload.videoId));
     else if (job.kind === "video.probe") {
       await probeVideo(Number(job.payload.videoId));
+      await generateVideoThumbnail(Number(job.payload.videoId)).catch(() => undefined);
       await getPool().query("INSERT INTO jobs (kind, payload) VALUES ('video.analyze', $1::jsonb)", [JSON.stringify({ videoId: Number(job.payload.videoId) })]);
     }
+    else if (job.kind === "bulk.zip") await buildBulkDownload(String(job.payload.publicId ?? ""));
     else if (job.kind === "video.analyze") await analyzeVideo(Number(job.payload.videoId));
     else if (job.kind === "archive.extract") await extractStoredArchive(Number(job.payload.archiveId));
     else if (job.kind === "storage.reconcile" || job.kind === "storage.verify") await reconcile(Number(job.payload.storageObjectId));

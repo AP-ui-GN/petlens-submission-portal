@@ -16,12 +16,16 @@ describe("admin session", () => {
     try {
       await getPool().query("INSERT INTO admin_users (email, display_name, role) VALUES ('owner@petlens.test', 'Owner', 'owner')");
       const session = await loginAdmin({ email: "owner@petlens.test" });
+      assert.equal(session.status, "authenticated");
+      if (session.status !== "authenticated") return;
       const admin = await adminFromSession(session.sessionId);
       assert.equal(admin?.role, "owner");
       assert.equal(await adminFromSession("not-a-session"), null);
       await endAdminSession(session.sessionId);
       assert.equal(await adminFromSession(session.sessionId), null);
       const again = await loginAdmin({ email: "owner@petlens.test" });
+      assert.equal(again.status, "authenticated");
+      if (again.status !== "authenticated") return;
       assert.equal((await adminFromSession(again.sessionId))?.role, "owner");
       await getPool().query("UPDATE admin_sessions SET expires_at = now() - interval '1 minute'");
       assert.equal(await adminFromSession(again.sessionId), null);

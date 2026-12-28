@@ -11,6 +11,7 @@ const complete = {
   PETLENS_R2_ACCESS_KEY_ID: "access",
   PETLENS_R2_SECRET_ACCESS_KEY: "secret",
   PETLENS_R2_BUCKET: "petlens",
+  PETLENS_PUBLIC_URL: "https://petlens.example",
 } as unknown as NodeJS.ProcessEnv;
 
 describe("production runtime configuration", () => {
@@ -23,11 +24,13 @@ describe("production runtime configuration", () => {
     assert.equal(missing.ok, false);
     assert.equal(missing.missing.includes("DATABASE_URL"), true);
     assert.equal(missing.missing.includes("PETLENS_R2_BUCKET"), true);
+    assert.equal(missing.missing.includes("PETLENS_PUBLIC_URL"), true);
     const bypass = validateRuntimeEnv({ ...complete, PETLENS_SKIP_DRIVE: "1" });
     assert.equal(bypass.ok, false);
     assert.deepEqual(bypass.forbidden, ["PETLENS_SKIP_DRIVE"]);
     assert.throws(() => assertProductionRuntime({ PETLENS_ENV: "production" } as unknown as NodeJS.ProcessEnv), /incomplete/);
     assert.throws(() => assertProductionRuntime({ ...complete, PETLENS_ADMIN_DEV_LOGIN: "1" }), /PETLENS_ADMIN_DEV_LOGIN/);
+    assert.throws(() => assertProductionRuntime({ ...complete, PETLENS_PUBLIC_URL: "http://localhost:3000" }), /PETLENS_PUBLIC_URL/);
     assert.equal(assertProductionRuntime(complete).ok, true);
   });
 });

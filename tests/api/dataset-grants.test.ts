@@ -86,6 +86,8 @@ describe("dataset grants", () => {
     const ownerCsv = await exportCsv(new Request("http://localhost/api/v1/exports/videos.csv", { headers: { authorization: `Bearer ${ownerToken.token}` } }));
     assert.equal((await ownerCsv.text()).includes(blocked.videoId), true);
     const ownerSession = await loginAdmin({ email: "owner-grant@petlens.test" });
+    assert.equal(ownerSession.status, "authenticated");
+    if (ownerSession.status !== "authenticated") return;
     const ownerCookie = sessionCookie(ownerSession.sessionId, ownerSession.csrf)[0]?.split(";")[0] ?? "";
     const ownerAdminCsv = await adminExport(new Request("http://localhost/api/admin/exports?format=csv&approved=1", { headers: { cookie: ownerCookie, host: "localhost" } }));
     assert.equal(ownerAdminCsv.status, 200);
@@ -94,6 +96,8 @@ describe("dataset grants", () => {
     assert.equal(isAdministrativeRole("reviewer"), true);
 
     const session = await loginAdmin({ email: "data-grant@petlens.test" });
+    assert.equal(session.status, "authenticated");
+    if (session.status !== "authenticated") return;
     const cookie = sessionCookie(session.sessionId, session.csrf)[0]?.split(";")[0] ?? "";
     const adminCsv = await adminExport(new Request("http://localhost/api/admin/exports?format=csv&approved=1", { headers: { cookie, host: "localhost" } }));
     assert.equal(adminCsv.status, 403);

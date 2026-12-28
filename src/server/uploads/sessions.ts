@@ -128,6 +128,8 @@ export async function purgeExpiredSessions(now = new Date()) {
       [now.toISOString()],
     );
     for (const row of expired.rows) {
+      const { abortDirectUpload } = await import("@/server/storage/direct-upload");
+      await abortDirectUpload(row.id).catch(() => undefined);
       await client.query("UPDATE upload_sessions SET status = 'expired', updated_at = now() WHERE id = $1", [row.id]);
       await client.query(
         "UPDATE submissions SET reserved_bytes = GREATEST(reserved_bytes - $2, 0) WHERE id = $1",

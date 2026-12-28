@@ -3,18 +3,18 @@ import { currentStorage } from "@/server/storage/runtime";
 
 export async function prepareSubmissionTree(submissionId: string) {
   const storage = currentStorage();
-  const root = await storage.ensureContainer({ name: `submissions/${submissionId}` });
-  const videos = await storage.ensureContainer({ parent: root, name: "Videos" });
-  const dataset = await storage.ensureContainer({ parent: root, name: "Archives" });
-  const documents = await storage.ensureContainer({ parent: root, name: "Documents" });
+  const root = await storage.ensureContainer({ name: `incoming/${submissionId}` });
+  const videos = await storage.ensureContainer({ parent: root, name: "videos" });
+  const dataset = await storage.ensureContainer({ parent: root, name: "archives" });
+  const documents = await storage.ensureContainer({ parent: root, name: "documents" });
   const submission = await getPool().query<{ id: string }>("SELECT id FROM submissions WHERE public_id = $1", [submissionId]);
   const id = submission.rows[0]?.id;
   if (!id) throw new Error("The submission id is missing.");
   const kinds = [
-    ["root", root.id, submissionId],
-    ["videos", videos.id, `${submissionId}/Videos`],
-    ["dataset", dataset.id, `${submissionId}/Archives`],
-    ["documents", documents.id, `${submissionId}/Documents`],
+    ["root", root.id, `incoming/${submissionId}`],
+    ["videos", videos.id, `incoming/${submissionId}/videos`],
+    ["dataset", dataset.id, `incoming/${submissionId}/archives`],
+    ["documents", documents.id, `incoming/${submissionId}/documents`],
   ] as const;
   for (const [kind, providerId, displayPath] of kinds) {
     await getPool().query(

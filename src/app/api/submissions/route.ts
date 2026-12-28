@@ -11,7 +11,6 @@ import { clientIp } from "@/server/security/client-ip";
 import { originAllowed } from "@/server/security/origin";
 import { enforceRateLimit } from "@/server/rate-limit";
 import { captchaAllows } from "@/server/security/captcha";
-import { productionIntakeBlock } from "@/server/services/consent";
 import { createResearchSubmission, finalizePortalSubmission } from "@/server/services/submissions";
 import { replaceSubmissionContributors, updateDocumentMetadata, updateVideoMetadata, type DogPlan, type FieldStatus } from "@/server/services/identity";
 import { authorizeMutableSubmission, authorizeSubmission, FINALIZED_MUTATION_MESSAGE } from "@/server/services/submissions";
@@ -57,10 +56,6 @@ async function handleJson(request: Request) {
   }
   if (intent === "create" && (body.consentAccepted !== true || typeof body.consentBodySha256 !== "string" || !/^[a-f0-9]{64}$/i.test(body.consentBodySha256))) {
     return NextResponse.json(failure("Consent is required. Nothing was saved."), { status: 400 });
-  }
-  if (intent === "create") {
-    const intakeBlock = await productionIntakeBlock();
-    if (intakeBlock) return NextResponse.json(failure(intakeBlock), { status: 400 });
   }
   if (!storageReady()) {
     return NextResponse.json(failure(STORAGE_NOT_CONFIGURED), { status: 503 });

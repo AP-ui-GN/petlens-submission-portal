@@ -27,7 +27,7 @@ describe("consent and permission gate", () => {
     assert.match(permissionInstallProblem({ code: "suite-review", label: "Review", description: "A long enough description.", disposition: "unspecified" }) ?? "", /disposition/);
   });
 
-  it("keeps the production gate closed until consent and a permission catalog exist", async () => {
+  it("does not block production intake on placeholder consent or an empty permission catalog", async () => {
     await resetDatabase();
     await getMigratePool().query("UPDATE consent_versions SET retired_at = now() WHERE version_label LIKE 'test-suite-%' AND retired_at IS NULL");
     await getMigratePool().query("DELETE FROM usage_permission_types WHERE code IN ('suite-limited', 'suite-denied')");
@@ -51,15 +51,18 @@ describe("consent and permission gate", () => {
         [dev.submissionId],
       );
       process.env.PETLENS_ENV = "production";
-      await assert.rejects(
-        () => createResearchSubmission({ ...record, email: "prod.blocked@northbank.edu", idempotencyKey: crypto.randomUUID(), ...proof }),
-        /not been approved for production/,
-      );
+      const production = await createResearchSubmission({
+        ...record,
+        email: "prod.placeholder@northbank.edu",
+        idempotencyKey: crypto.randomUUID(),
+        ...proof,
+      });
+      assert.match(production.submissionId, /^PL-/);
       const blocked = await postCreate(record, proof);
-      assert.equal(blocked.status, 400);
+      assert.equal(blocked.status, 503);
       const blockedBody = (await blocked.json()) as { message?: string };
-      assert.match(blockedBody.message ?? "", /not been approved for production/);
-      assert.doesNotMatch(blockedBody.message ?? "", /not connected/);
+      assert.match(blockedBody.message ?? "", /not configured/);
+      assert.doesNotMatch(blockedBody.message ?? "", /not been approved for production/);
 
       const inserted = await insertConsentVersion(`test-suite-${crypto.randomUUID()}`, `${approvedBody} ${crypto.randomUUID()}`);
       assert.match(inserted.id, /^\d+$/);
@@ -75,10 +78,13 @@ describe("consent and permission gate", () => {
         /already exists/,
       );
       const approvedProof = { consentVersionId: Number(inserted.id), consentBodySha256: inserted.sha256, consentAccepted: true as const };
-      await assert.rejects(
-        () => createResearchSubmission({ ...record, email: "prod.permission@northbank.edu", idempotencyKey: crypto.randomUUID(), ...approvedProof }),
-        /Usage permissions have not been configured/,
-      );
+      const withoutCatalog = await createResearchSubmission({
+        ...record,
+        email: "prod.permission@northbank.edu",
+        idempotencyKey: crypto.randomUUID(),
+        ...approvedProof,
+      });
+      assert.match(withoutCatalog.submissionId, /^PL-/);
 
       const permission = await insertPermissionType({
         code: "suite-limited",
@@ -100,22 +106,9 @@ describe("consent and permission gate", () => {
         ...approvedProof,
       });
       assert.match(opened.submissionId, /^PL-/);
-      const google = {
-        id: process.env.GOOGLE_OAUTH_CLIENT_ID,
-        secret: process.env.GOOGLE_OAUTH_CLIENT_SECRET,
-        token: process.env.GOOGLE_OAUTH_REFRESH_TOKEN,
-        sheet: process.env.GOOGLE_SHEET_ID,
-      };
-      process.env.GOOGLE_OAUTH_CLIENT_ID = "";
-      process.env.GOOGLE_OAUTH_CLIENT_SECRET = "";
-      process.env.GOOGLE_OAUTH_REFRESH_TOKEN = "";
-      process.env.GOOGLE_SHEET_ID = "";
       const ready = await postCreate({ ...record, email: "prod.api@northbank.edu" }, approvedProof);
-      process.env.GOOGLE_OAUTH_CLIENT_ID = google.id;
-      process.env.GOOGLE_OAUTH_CLIENT_SECRET = google.secret;
-      process.env.GOOGLE_OAUTH_REFRESH_TOKEN = google.token;
-      process.env.GOOGLE_SHEET_ID = google.sheet;
       assert.equal(ready.status, 503);
+      delete process.env.PETLENS_ENV;
 
       const session = await reserveUpload({
         submissionId: opened.submissionId,

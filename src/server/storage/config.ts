@@ -53,12 +53,27 @@ export function readObjectStoreConfig(env: NodeJS.ProcessEnv = process.env): Obj
       localRoot,
     };
   }
+  if (env.PETLENS_ENV === "production") {
+    throw new Error(STORAGE_NOT_CONFIGURED);
+  }
   return { provider: "local", region: "local", bucket: "local", localRoot };
 }
 
 export function storageReady(env: NodeJS.ProcessEnv = process.env) {
   if (env.PETLENS_ENV === "production") return missingStorageEnv(env).length === 0;
   return true;
+}
+
+export function readMultipartPartSize(env: NodeJS.ProcessEnv = process.env) {
+  const raw = Number(env.PETLENS_MULTIPART_PART_SIZE_BYTES ?? 8 * 1024 * 1024);
+  if (!Number.isFinite(raw) || raw < 5 * 1024 * 1024) return 8 * 1024 * 1024;
+  return Math.floor(raw);
+}
+
+export function readUploadConcurrency(env: NodeJS.ProcessEnv = process.env) {
+  const raw = Number(env.PETLENS_MAX_CONCURRENT_UPLOADS ?? 2);
+  if (!Number.isFinite(raw) || raw < 1) return 2;
+  return Math.min(8, Math.floor(raw));
 }
 
 export const STORAGE_NOT_CONFIGURED =

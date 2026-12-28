@@ -17,6 +17,7 @@ import { researcherSchema, type Researcher } from "@/lib/researcher";
 import type { FileOutcome } from "@/lib/upload-session";
 import { DRIVE_CHUNK_MULTIPLE, nextChunkRange, uploadPercent } from "@/lib/upload-progress";
 import { applyUploadResult, markForRetry, runUploadQueue, type QueueItem } from "@/lib/upload-session";
+import { uploadDirectParts } from "@/lib/direct-upload";
 import { listZipEntries } from "@/lib/zip-directory";
 import { isSavedSubmission, type SubmitResponse } from "@/server/submit-response";
 import { clearSubmissionDraft, readSubmissionDraft, saveSubmissionDraft, submissionDraftKey } from "@/lib/submission-draft";
@@ -1077,22 +1078,16 @@ async function uploadChunked(submissionId: string, token: string, source: LocalF
     complete?: boolean;
     fileId?: string;
     message?: string;
-    direct?: { mode: "direct"; parts: Array<{ partNumber: number; url: string; start: number; end: number }> } | null;
+    direct?: { mode: "direct"; partSize: number; concurrency?: number; completed?: Array<{ partNumber: number; etag: string }>; parts: Array<{ partNumber: number; url: string; start: number; end: number }> } | null;
   };
   if (!started.ok || !startBody.uploadId) throw new Error(startBody.message || "The upload was not started.");
   if (startBody.complete && startBody.fileId) {
     return [{ name: source.name, ok: true as const, fileId: startBody.fileId, kind: source.kind, size: source.size }];
   }
-  if (startBody.direct?.parts?.length) {
-    const uploadedParts: Array<{ partNumber: number; etag: string }> = [];
-    for (const part of startBody.direct.parts) {
-      const response = await fetch(part.url, { method: "PUT", body: source.file.slice(part.start, part.end) });
-      if (!response.ok) throw new Error("Storage did not accept an upload part.");
-      const etag = response.headers.get("etag");
-      if (!etag) throw new Error("Storage did not confirm an upload part.");
-      uploadedParts.push({ partNumber: part.partNumber, etag });
-      setUploadBytes(source.sourceKey, part.end, publish, current());
-    }
+  if (startBody.direct && (startBody.direct.parts.length > 0 || (startBody.direct.completed?.length ?? 0) > 0)) {
+    const uploadedParts = await uploadDirectParts(source.file, startBody.direct, (uploadedBytes) => {
+      setUploadBytes(source.sourceKey, uploadedBytes, publish, current());
+    });
     const completed = await fetch(`/api/uploads/${startBody.uploadId}/complete`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-petlens-upload-token": token },

@@ -1,5 +1,5 @@
 import { createReadStream } from "node:fs";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import type { ChunkResult, ContainerRef, ObjectInfo, ObjectRef, StorageProvider } from "@/server/storage/provider";
@@ -95,24 +95,34 @@ export class LocalFsStorage implements StorageProvider {
   }
 
   async findByTags(req: { container: ContainerRef; tags: Record<string, string>; namePrefix?: string }) {
-    const { readdir } = await import("node:fs/promises");
     const directory = path.join(this.root, req.container.id);
-    let names: string[] = [];
-    try {
-      names = await readdir(directory);
-    } catch {
-      return [];
-    }
     const matches: ObjectInfo[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".tags.json")) continue;
-      const storedName = name.slice(0, -".tags.json".length);
-      if (req.namePrefix && !storedName.startsWith(req.namePrefix)) continue;
-      const meta = JSON.parse(await readFile(path.join(directory, name), "utf8")) as { tags?: Record<string, string> };
-      const tags = meta.tags ?? {};
-      if (!Object.entries(req.tags).every(([key, value]) => tags[key] === value)) continue;
-      const info = await this.stat({ provider: this.name, id: path.join(req.container.id, storedName) });
-      if (info) matches.push(info);
+    const pending = [directory];
+    while (pending.length > 0) {
+      const current = pending.pop();
+      if (!current) continue;
+      let entries: Array<{ name: string; isDirectory: () => boolean }> = [];
+      try {
+        entries = await readdir(current, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        const full = path.join(current, entry.name);
+        if (entry.isDirectory()) {
+          pending.push(full);
+          continue;
+        }
+        if (!entry.name.endsWith(".tags.json")) continue;
+        const objectPath = full.slice(0, -".tags.json".length);
+        const storedName = path.relative(directory, objectPath);
+        if (req.namePrefix && !storedName.startsWith(req.namePrefix) && !path.basename(storedName).startsWith(req.namePrefix)) continue;
+        const meta = JSON.parse(await readFile(full, "utf8")) as { tags?: Record<string, string> };
+        const tags = meta.tags ?? {};
+        if (!Object.entries(req.tags).every(([key, value]) => tags[key] === value)) continue;
+        const info = await this.stat({ provider: this.name, id: path.join(req.container.id, storedName) });
+        if (info) matches.push(info);
+      }
     }
     return matches;
   }
