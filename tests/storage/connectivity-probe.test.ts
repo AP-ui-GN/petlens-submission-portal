@@ -41,6 +41,10 @@ describe("storage connectivity probe", () => {
       delete process.env.PETLENS_R2_ACCESS_KEY_ID;
       delete process.env.PETLENS_R2_SECRET_ACCESS_KEY;
       delete process.env.PETLENS_R2_BUCKET;
+      delete process.env.PETLENS_S3_ENDPOINT;
+      delete process.env.PETLENS_S3_BUCKET;
+      delete process.env.PETLENS_S3_ACCESS_KEY_ID;
+      delete process.env.PETLENS_S3_SECRET_ACCESS_KEY;
       process.env.PETLENS_LOCAL_STORAGE_ROOT = root;
       resetStorageRuntime();
       const probe = await runStorageProbe();

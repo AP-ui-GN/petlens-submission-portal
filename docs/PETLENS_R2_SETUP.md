@@ -41,6 +41,15 @@ This workspace currently has none of those names set. Codespaces and Actions sec
 
 Create a private bucket. Do not enable public access. Create a bucket-scoped API token with Object Read and Object Write, including multipart upload. Store the four values in the Codespaces or host secret manager. Restart the environment after saving Codespaces secrets.
 
+Exact activation steps, after a Cloudflare account exists:
+
+1. Cloudflare dashboard → R2 → Create bucket. Leave public access off.
+2. R2 → Manage R2 API tokens → Create API token. Permission: Object Read & Write. Scope: the one intended bucket.
+3. Copy the account id, access key, secret, and bucket name into the secret manager. Do not paste them into chat or git.
+4. Set the same four names on the web process and the worker.
+5. After `PETLENS_PUBLIC_URL` is the approved HTTPS origin, run `npm run r2:cors -- /tmp/petlens-r2-cors.json` and apply that file to the bucket. Keep `docs/r2-cors.example.json` as the placeholder until then.
+6. Run `npm run storage:probe` and `npx tsx scripts/storage-probe.ts --worker`. Both must return `operational`.
+
 ## Bucket CORS
 
 Direct browser uploads need CORS on the private bucket. Replace the placeholder origin with the real PetLens origin. Do not use `*` for authenticated research data.

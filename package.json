@@ -14,6 +14,7 @@
     "storage:inventory": "tsx scripts/storage-inventory.ts",
     "admin:bootstrap": "tsx scripts/bootstrap-platform-owner.ts",
     "admin:mfa-recover": "tsx scripts/admin-mfa-recover.ts",
+    "r2:cors": "tsx scripts/write-r2-cors.ts",
     "test": "DATABASE_MIGRATE_URL=postgres://postgres:postgres@127.0.0.1:5432/petlens_test DATABASE_URL=postgres://petlens_app:petlens_app@127.0.0.1:5432/petlens_test node --import tsx --test --test-concurrency=1 tests/*.test.ts tests/*/*.test.ts",
     "test:browser": "playwright test e2e/submission.spec.ts e2e/admin-mfa.spec.ts",
     "test:browser:batch": "playwright test e2e/batch.spec.ts"

@@ -42,6 +42,8 @@ yarn-error.log*
 !.env.example
 !.env.local.example
 !.env.disposable.example
+deploy/production.env
+/tmp/petlens-r2-cors.json
 
 # vercel
 .vercel

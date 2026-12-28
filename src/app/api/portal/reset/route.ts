@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { issuePasswordReset, resetPassword } from "@/server/auth/recovery";
-import { originAllowed } from "@/server/security/origin";
+import { originAllowed, publicAppPath } from "@/server/security/origin";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +14,10 @@ export async function POST(request: Request) {
       return NextResponse.json({
         ok: true,
         message: "If that account exists, a reset token was created.",
-        ...(process.env.PETLENS_ENV === "production" ? {} : { token: issued.issued ? issued.token : undefined }),
+        ...(process.env.PETLENS_ENV === "production" ? {} : {
+          token: issued.issued ? issued.token : undefined,
+          resetUrl: issued.issued ? publicAppPath(`/researcher/reset?token=${encodeURIComponent(issued.token)}`) : undefined,
+        }),
       });
     }
     await resetPassword({

@@ -46,6 +46,8 @@ docker run --rm --env-file /path/to/secrets.env -e PORT=3000 -p 3000:3000 petlen
 docker run --rm --env-file /path/to/secrets.env -e PETLENS_WORKER_HEALTH_PORT=3001 -p 3001:3001 petlens-worker
 ```
 
+Compose and HTTPS templates: `deploy/docker-compose.yml`, `deploy/Caddyfile`, and `deploy/production.env.example`. Do not start them until hosting, domain, R2, and secrets are authorized.
+
 Rollback: point both services at the previous image. Do not reverse a migration unless the matching database dump is restored.
 
 Monitoring in this repository is structured logs plus the health routes. No external error tracker is configured.

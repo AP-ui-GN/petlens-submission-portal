@@ -25,17 +25,13 @@ Production refuses to start, and `/api/health/ready` stays failed, until these a
 | `DATABASE_URL` | `petlens_app` connection |
 | `DATABASE_MIGRATE_URL` | Migration role. Used only by the migrate command |
 | `PETLENS_DATA_KEY` | 32-byte hex key for upload session state |
+| `PETLENS_PUBLIC_URL` | Approved public HTTPS origin. Production refuses localhost and plain HTTP |
 | `PETLENS_R2_ACCOUNT_ID` | Cloudflare account id used to build the R2 endpoint |
 | `PETLENS_R2_ACCESS_KEY_ID` | Bucket-scoped R2 access key |
 | `PETLENS_R2_SECRET_ACCESS_KEY` | Matching R2 secret |
 | `PETLENS_R2_BUCKET` | Production bucket name |
 
-Also set:
-
-| Name | Purpose |
-| --- | --- |
-| `PETLENS_PUBLIC_URL` | Public HTTPS origin, for example the approved production URL. Used for password-reset and verification links. Do not invent a domain |
-| `PETLENS_TRUST_PROXY` | Set to `1` only when a reverse proxy overwrites forwarded headers |
+Also set `PETLENS_TRUST_PROXY=1` only when a reverse proxy overwrites forwarded headers.
 
 Optional R2 and upload names are listed in `.env.example`.
 

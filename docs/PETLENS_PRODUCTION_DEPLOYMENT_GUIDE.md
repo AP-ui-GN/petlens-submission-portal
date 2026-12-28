@@ -72,7 +72,9 @@ Set the four `PETLENS_R2_*` names on both processes. Configure bucket CORS from 
 
 ## Startup failure
 
-When `PETLENS_ENV=production`, the web process and the worker refuse to start if `DATABASE_URL`, `DATABASE_MIGRATE_URL`, `PETLENS_DATA_KEY`, or any R2 name is missing, if `PETLENS_DATA_KEY` is not 32-byte hex, or if `PETLENS_SKIP_DRIVE=1` or `PETLENS_ADMIN_DEV_LOGIN=1` is set.
+When `PETLENS_ENV=production`, the web process and the worker refuse to start if `DATABASE_URL`, `DATABASE_MIGRATE_URL`, `PETLENS_DATA_KEY`, `PETLENS_PUBLIC_URL`, or any R2 name is missing, if `PETLENS_DATA_KEY` is not 32-byte hex, if `PETLENS_PUBLIC_URL` is not an HTTPS origin, or if `PETLENS_SKIP_DRIVE=1` or `PETLENS_ADMIN_DEV_LOGIN=1` is set. Localhost is refused as a production public URL.
+
+Deployment templates live in `deploy/`. They are not a live deployment. Replace `YOUR_PRODUCTION_ORIGIN` only after the domain is approved.
 
 ## Deploy and roll back
 
