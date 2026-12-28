@@ -1,11 +1,11 @@
 import { cookies } from "next/headers";
-import { adminFromSession } from "@/server/auth/admin";
+import { adminFromEnrollmentSession } from "@/server/auth/admin";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPasswordPage() {
   const cookieStore = await cookies();
-  const admin = await adminFromSession(cookieStore.get("petlens_admin")?.value);
+  const admin = await adminFromEnrollmentSession(cookieStore.get("petlens_admin")?.value);
   if (!admin) {
     return <main className="mx-auto max-w-xl px-6 py-16"><p>Administrator sign-in is required.</p></main>;
   }

@@ -64,7 +64,7 @@ Do not point production at a database that already holds local test submissions.
 
 Migrations run in filename order. Each file is applied inside a transaction and recorded with a checksum. A file that changes after it was applied is refused. There are no down migrations.
 
-The operational database `petlens` currently has migrations `0001` through `0020`. Migrations `0021` through `0023` are additive: portal accounts, collections, AI review tables, and dataset shares. Apply them only after a dump, and only on a disposable copy until launch is authorized. Do not rewrite historical Google Drive object rows as R2 objects.
+The operational database `petlens` currently has migrations `0001` through `0020`. Migrations `0021` through `0025` are additive. Apply them only after a dump, and only on a disposable copy until launch is authorized. See `docs/PETLENS_OPERATIONAL_MIGRATION.md`. Do not rewrite historical Google Drive object rows as R2 objects.
 
 ## R2
 

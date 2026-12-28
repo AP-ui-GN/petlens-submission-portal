@@ -21,8 +21,11 @@ describe("platform owner bootstrap", () => {
     assert.equal(rows.rows[0]?.role, "owner");
     assert.equal(rows.rows[0]?.must_change_password, true);
     const session = await loginAdmin({ email: PLATFORM_OWNER_EMAIL, password: "correct horse battery" });
+    assert.equal(session.status, "authenticated");
+    if (session.status !== "authenticated") return;
     assert.equal(session.role, "owner");
     assert.equal(session.mustChangePassword, true);
+    assert.equal(session.mustEnrollMfa, true);
   });
 
   it("promotes an existing designated account and blocks demotion of the sole owner", async () => {

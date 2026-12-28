@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { adminFromSession, csrfMatches } from "@/server/auth/admin";
+import { adminFromEnrollmentSession, csrfMatches, readCookie } from "@/server/auth/admin";
+import { requiresAdminMfa } from "@/server/auth/mfa";
 import { hashPassword, passwordProblem, verifyPassword } from "@/server/auth/password";
 import { getPool } from "@/server/db/pool";
 import { originAllowed, redirectTo } from "@/server/security/origin";
@@ -8,10 +9,10 @@ export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   if (!originAllowed(request)) return NextResponse.json({ ok: false, message: "The request was rejected." }, { status: 403 });
-  const admin = await adminFromSession(cookieValue(request, "petlens_admin"));
+  const admin = await adminFromEnrollmentSession(readCookie(request, "petlens_admin"));
   if (!admin) return NextResponse.json({ ok: false, message: "Administrator sign-in is required." }, { status: 401 });
   const form = await request.formData().catch(() => null);
-  if (!csrfMatches(cookieValue(request, "petlens_csrf"), String(form?.get("csrf") ?? ""))) {
+  if (!csrfMatches(readCookie(request, "petlens_csrf"), String(form?.get("csrf") ?? ""))) {
     return NextResponse.json({ ok: false, message: "The request was rejected." }, { status: 403 });
   }
   const current = String(form?.get("currentPassword") ?? "");
@@ -28,15 +29,14 @@ export async function POST(request: Request) {
     [admin.userId, await hashPassword(next)],
   );
   await getPool().query(
+    "UPDATE admin_sessions SET expires_at = now() WHERE user_id = $1 AND id_hash <> (SELECT id_hash FROM admin_sessions WHERE user_id = $1 AND expires_at > now() ORDER BY created_at DESC LIMIT 1)",
+    [admin.userId],
+  );
+  await getPool().query(
     `INSERT INTO audit_events (actor_type, actor_id, action, entity_type, entity_id)
      VALUES ('admin', $1, 'admin.password_change', 'admin_user', $1)`,
     [String(admin.userId)],
   );
-  return redirectTo(request, "/admin");
-}
-
-function cookieValue(request: Request, name: string) {
-  const header = request.headers.get("cookie") ?? "";
-  const match = header.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.slice(name.length + 1)) : undefined;
+  const destination = requiresAdminMfa(admin.email, admin.role) && !admin.totpEnabled ? "/admin/mfa" : "/admin";
+  return redirectTo(request, destination);
 }

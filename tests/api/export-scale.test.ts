@@ -37,6 +37,8 @@ describe("large csv export", () => {
     assert.equal(exported.rows[0]?.row_count, 501);
 
     const session = await loginAdmin({ email: "owner-scale@petlens.test" });
+    assert.equal(session.status, "authenticated");
+    if (session.status !== "authenticated") return;
     const cookie = sessionCookie(session.sessionId, session.csrf)[0]?.split(";")[0] ?? "";
     const adminCsv = await adminExport(new Request("http://localhost/api/admin/exports", { headers: { cookie, host: "localhost" } }));
     assert.equal((await adminCsv.text()).trim().split("\n").length, 502);

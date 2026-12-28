@@ -30,7 +30,12 @@ Production refuses to start, and `/api/health/ready` stays failed, until these a
 | `PETLENS_R2_SECRET_ACCESS_KEY` | Matching R2 secret |
 | `PETLENS_R2_BUCKET` | Production bucket name |
 
-Also set `PETLENS_TRUST_PROXY=1` only when a reverse proxy overwrites forwarded headers.
+Also set:
+
+| Name | Purpose |
+| --- | --- |
+| `PETLENS_PUBLIC_URL` | Public HTTPS origin, for example the approved production URL. Used for password-reset and verification links. Do not invent a domain |
+| `PETLENS_TRUST_PROXY` | Set to `1` only when a reverse proxy overwrites forwarded headers |
 
 Optional R2 and upload names are listed in `.env.example`.
 

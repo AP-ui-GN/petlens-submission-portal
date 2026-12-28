@@ -37,7 +37,9 @@ Codespaces: repository Settings → Secrets and variables → Codespaces. Add th
 
 Production host: use that host's encrypted environment-variable or secret manager. Give the web service and the worker the same four values.
 
-This workspace currently has none of those names set. Live R2 operations cannot be claimed until they are present and the connection test succeeds.
+This workspace currently has none of those names set. Codespaces and Actions secret lists could not be read from this environment. Live R2 operations cannot be claimed until the four names are present and the connection test succeeds.
+
+Create a private bucket. Do not enable public access. Create a bucket-scoped API token with Object Read and Object Write, including multipart upload. Store the four values in the Codespaces or host secret manager. Restart the environment after saving Codespaces secrets.
 
 ## Bucket CORS
 

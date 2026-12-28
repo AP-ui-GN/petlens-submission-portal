@@ -56,15 +56,24 @@ A job left `running` returns to the queue when its lease expires, usually within
 
 Database restore does not restore R2 objects.
 
-Recovery of files requires:
+Run the inventory after a database restore and before opening intake:
 
-1. An object inventory of the bucket, excluding `connectivity-tests/`.
-2. Size comparison with `storage_objects.size_bytes`.
-3. SHA-256 comparison with `storage_objects.sha256` after download. An S3 ETag is not always a SHA-256 checksum.
-4. Repair of database rows whose object is missing, and of objects whose database row is missing.
-5. Separate checks for videos and documents.
+```bash
+npm run storage:inventory
+npm run storage:inventory -- --checksums
+```
 
-This repository does not enable paid replication or a second storage provider.
+The inventory:
+
+1. Reads `storage_objects` keys, sizes, and SHA-256 values.
+2. Skips historical Google Drive references. Those rows stay unavailable historical records.
+3. Checks whether each current object is present and whether the stored size matches.
+4. Optionally downloads objects and compares SHA-256. An S3 ETag is not always a SHA-256 checksum.
+5. Lists bucket objects that have no database row, excluding `connectivity-tests/`.
+
+A missing object cannot be rebuilt from PostgreSQL. Re-upload is required unless a separate object copy exists. This repository does not enable paid replication or a second storage provider.
+
+A disposable recovery test can write an object, delete it, confirm the inventory reports it missing, then write it again and confirm the inventory is clean. That test does not recover a deleted production object.
 
 ## Recovery expectations
 

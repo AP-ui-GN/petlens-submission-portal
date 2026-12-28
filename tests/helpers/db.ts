@@ -17,7 +17,7 @@ export async function resetDatabase() {
   }
   await getMigratePool().query(`
     TRUNCATE TABLE
-      access_grants, dataset_exports, api_tokens, review_decisions, admin_sessions, admin_users,
+      access_grants, dataset_exports, api_tokens, review_decisions, admin_mfa_challenges, admin_mfa_recovery_codes, admin_sessions, admin_users,
       jobs, storage_daily_usage, sheet_sync_state, video_technical_metadata,
       video_ai_frames, video_ai_analyses, video_classification_reviews, video_classification_history,
       dataset_shares, download_events, password_reset_tokens, portal_sessions, organization_memberships, portal_accounts,

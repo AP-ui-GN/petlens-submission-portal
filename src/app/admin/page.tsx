@@ -1,5 +1,6 @@
 import { cookies } from "next/headers";
-import { adminFromSession, isAdministrativeRole, roleAllows } from "@/server/auth/admin";
+import { adminFromEnrollmentSession, adminFromSession, isAdministrativeRole, roleAllows } from "@/server/auth/admin";
+import { mfaChallengeUser } from "@/server/auth/mfa";
 import { recordingGaps } from "@/server/services/quality";
 import { getPool } from "@/server/db/pool";
 import { searchSubmissions, submissionDetail } from "@/server/services/admin-queries";
@@ -14,6 +15,34 @@ export default async function AdminPage({
   const params = await searchParams;
   const cookieStore = await cookies();
   const admin = await adminFromSession(cookieStore.get("petlens_admin")?.value);
+  if (!admin) {
+    const challenge = await mfaChallengeUser(cookieStore.get("petlens_admin_mfa")?.value);
+    if (challenge) {
+      return (
+        <main className="mx-auto max-w-xl px-6 py-16">
+          <p>Authenticator verification is required.</p>
+          <p className="mt-3 text-sm"><a className="text-teal underline" href="/admin/mfa">Enter authenticator code</a></p>
+        </main>
+      );
+    }
+    const enrollment = await adminFromEnrollmentSession(cookieStore.get("petlens_admin")?.value);
+    if (enrollment?.mustChangePassword) {
+      return (
+        <main className="mx-auto max-w-xl px-6 py-16">
+          <p>Change the temporary administrator password before continuing.</p>
+          <p className="mt-3 text-sm"><a className="text-teal underline" href="/admin/password">Change password</a></p>
+        </main>
+      );
+    }
+    if (enrollment) {
+      return (
+        <main className="mx-auto max-w-xl px-6 py-16">
+          <p>Authenticator enrollment is required before administration continues.</p>
+          <p className="mt-3 text-sm"><a className="text-teal underline" href="/admin/mfa">Enroll authenticator</a></p>
+        </main>
+      );
+    }
+  }
   if (admin?.mustChangePassword) {
     return (
       <main className="mx-auto max-w-xl px-6 py-16">
