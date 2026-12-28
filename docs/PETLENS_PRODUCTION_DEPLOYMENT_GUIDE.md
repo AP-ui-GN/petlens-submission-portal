@@ -32,7 +32,9 @@ docker run --rm --env-file /path/to/secrets.env -e PETLENS_WORKER_HEALTH_PORT=30
 
 Apply migrations before the web container serves traffic. Both containers use the same external `DATABASE_URL` and the same R2 settings. Only the migration command uses `DATABASE_MIGRATE_URL`.
 
-Stop a container with `docker stop`. The worker handles SIGTERM and finishes the current batch.
+Stop a container with `docker stop`. Restart the web process or the worker independently. The worker handles SIGTERM and finishes the current batch.
+
+The Compose template creates `petlens_app` on the first Postgres start. Apply migrations with `petlens_migrator` before serving traffic.
 
 GitHub Actions job `docker` builds both images. This workspace does not have Docker installed, so the images were not rebuilt here.
 

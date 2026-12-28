@@ -9,7 +9,7 @@ PetLens needs two independently running processes from the same git revision:
 
 Both need the same PostgreSQL database and the same R2 settings. The web container disk is disposable. Finished files live in R2.
 
-Prices below were checked on 27 December 2026. Confirm the provider page before any purchase.
+Prices below were checked on 28 December 2026. Confirm the provider page before any purchase.
 
 ## Comparison
 
@@ -46,7 +46,7 @@ docker run --rm --env-file /path/to/secrets.env -e PORT=3000 -p 3000:3000 petlen
 docker run --rm --env-file /path/to/secrets.env -e PETLENS_WORKER_HEALTH_PORT=3001 -p 3001:3001 petlens-worker
 ```
 
-Compose and HTTPS templates: `deploy/docker-compose.yml`, `deploy/Caddyfile`, and `deploy/production.env.example`. Do not start them until hosting, domain, R2, and secrets are authorized.
+Compose and HTTPS templates: `deploy/docker-compose.yml`, `deploy/Caddyfile`, `deploy/postgres-init.sh`, and `deploy/production.env.example`. The first Postgres start creates `petlens_app` from `PETLENS_APP_PASSWORD`. Web and worker can be restarted independently with `docker compose restart web` or `docker compose restart worker`. Do not start them until hosting, domain, R2, and secrets are authorized.
 
 Rollback: point both services at the previous image. Do not reverse a migration unless the matching database dump is restored.
 
@@ -60,7 +60,7 @@ R2 Standard storage is $0.0185 per GB-month for new pay-as-you-go subscriptions 
 
 | Usage | Hosting and database | R2 storage after free 10 GB | Email | AI | Monitoring | Estimated total |
 | --- | --- | --- | --- | --- | --- | --- |
-| Initial low volume, under 10 GB | VM about $7, or Fly/Render paid always-on about $20–$33 | $0 if under the free allowance | $0 if unused, or Resend free up to 3,000 emails / 100 per day | $0, local worker | $0, logs and health checks | About $7 on a VM |
+| 10 GB | VM about $7, or Fly/Render paid always-on about $20–$33 | $0 if usage stays inside the free 10 GB-month allowance | $0 if unused, or Resend free up to 3,000 emails / 100 per day | $0, local worker | $0, logs and health checks | About $7 on a VM |
 | 100 GB | Same host | About $1.67 | Same | $0 | $0 | About $9 on a VM |
 | 500 GB | Same host; watch disk only if Postgres dumps are kept locally | About $9.07 | Same | $0 | $0 | About $16 on a VM |
 | 1 TB | Same host, or a larger VM if the worker needs more memory | About $18.32 | Same | $0 | $0 | About $25 on a VM |

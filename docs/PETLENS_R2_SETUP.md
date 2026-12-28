@@ -33,22 +33,31 @@ Use a bucket-scoped R2 API token with Object Read and Object Write on the intend
 
 ## Where to store the values
 
-Codespaces: repository Settings → Secrets and variables → Codespaces. Add the four required names. Restart the Codespace after saving. Do not put the values in `.env.example` or in chat.
+| Name | Codespaces | Production host |
+| --- | --- | --- |
+| `PETLENS_R2_ACCOUNT_ID` | Repository Settings → Secrets and variables → Codespaces | Host secret file used by both web and worker |
+| `PETLENS_R2_ACCESS_KEY_ID` | Same Codespaces secret store | Same host secret file |
+| `PETLENS_R2_SECRET_ACCESS_KEY` | Same Codespaces secret store | Same host secret file |
+| `PETLENS_R2_BUCKET` | Same Codespaces secret store | Same host secret file |
 
-Production host: use that host's encrypted environment-variable or secret manager. Give the web service and the worker the same four values.
+Restart the Codespace after saving those secrets. Do not put the values in `.env.example`, git, or chat.
 
-This workspace currently has none of those names set. Codespaces and Actions secret lists could not be read from this environment. Live R2 operations cannot be claimed until the four names are present and the connection test succeeds.
+This workspace currently has none of those names set. Live R2 operations cannot be claimed until the four names are present and the connection test succeeds.
 
-Create a private bucket. Do not enable public access. Create a bucket-scoped API token with Object Read and Object Write, including multipart upload. Store the four values in the Codespaces or host secret manager. Restart the environment after saving Codespaces secrets.
+R2 must be enabled on the Cloudflare account before an API token can be created. Do not upgrade to a paid plan from this document.
 
 Exact activation steps, after a Cloudflare account exists:
 
-1. Cloudflare dashboard → R2 → Create bucket. Leave public access off.
-2. R2 → Manage R2 API tokens → Create API token. Permission: Object Read & Write. Scope: the one intended bucket.
-3. Copy the account id, access key, secret, and bucket name into the secret manager. Do not paste them into chat or git.
-4. Set the same four names on the web process and the worker.
-5. After `PETLENS_PUBLIC_URL` is the approved HTTPS origin, run `npm run r2:cors -- /tmp/petlens-r2-cors.json` and apply that file to the bucket. Keep `docs/r2-cors.example.json` as the placeholder until then.
-6. Run `npm run storage:probe` and `npx tsx scripts/storage-probe.ts --worker`. Both must return `operational`.
+1. Cloudflare dashboard → R2 object storage → Create bucket. Bucket names use lowercase letters, numbers, and hyphens. Leave public access off. Buckets are private by default.
+2. R2 → Account Details → Manage API tokens → Create Account API token.
+3. Permission: Object Read & Write. Scope the token to the one intended bucket. Do not use Admin Read & Write when a bucket token is enough.
+4. Copy the account id, Access Key ID, and Secret Access Key immediately. The secret is shown only once.
+5. Store those values plus the bucket name in the Codespaces or host secret manager under the four `PETLENS_R2_*` names.
+6. The S3 endpoint is `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` unless a jurisdiction-specific endpoint is required.
+7. Set the same four names on the web process and the worker.
+8. After `PETLENS_PUBLIC_URL` is the approved HTTPS origin, run `npm run r2:cors -- /tmp/petlens-r2-cors.json` and apply that file to the bucket. Keep `docs/r2-cors.example.json` as the placeholder until then. Do not use `*`.
+9. Run `npm run storage:probe` and `npx tsx scripts/storage-probe.ts --worker`. Both must return `operational`.
+10. Confirm `/api/health/ready` and `/admin/storage` against the same bucket.
 
 ## Bucket CORS
 
